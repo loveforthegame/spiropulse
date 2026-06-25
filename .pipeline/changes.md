@@ -1,36 +1,58 @@
-# Phase 2 changes
+# Phase 3 changes — optimizer-and-economics
 
 ## Files changed
 
 ### `index.html` (extended)
-- Added `<script src>` for Turf.js @7.1.0 CDN (pinned)
-- Added CSS for `#coverage-panel`, `.badge-sample`, `.badge-uploaded`, `.weather-note`, `#layer-toggle`, `#csv-upload`, `#csv-msg`
-- Added toolbar controls: layer toggle button, CSV file input, csv-msg span
-- Added `#coverage-panel` DOM element (top-right, hidden until Phase 2 data loads)
-- Added `demandModel` IIFE (pure): `buildGrid` (40×40), `computeDemand` (POI decay + road density + weather mult), `computeRoadDensity` (Turf bboxClip per cell, min-max normalized), `weatherMult` (clamp precip×0.02, 0, 0.1)
-- Added `coverageModel` IIFE (pure): `computeCoverage` (nearest-site distance, demand-weighted coverage%, gap sigmoid), `parseCSV` (validation at trust boundary)
-- Extended `dataLayer.load` to also fetch roads via `fetchRoads` (primary→mirror→`ways:[]` fallback, never dead-ends)
-- Added `phase2State` (mutable shared: showLayer, stationsSource, currentSites)
-- Added render helpers: `cellsToGeoJSON`, `renderDemandLayer`, `renderGapLayer`, `renderStationsLayer`, `updateCoveragePanel`
-- Added `runPhase2` orchestrator (pure models, no fetch)
-- Extended `uiControls.applyResult` signature to accept `bbox`; wires `runPhase2` after each load; added layer toggle and CSV upload handlers
-- Updated initial `map.on('load')` to fetch `sample-stations.csv` → then `debouncedLoad` → `runPhase2`
-- Extended `?selftest=1` block: 3 new checks (weatherMult, sigmoid(0)=0.5, parseCSV validation), total 5/5
+- **`demandModel.computeDemand`**: added optional `lambdaM`/`alphaVal` params (defaulting to existing constants). Phase 1/2 callers are unchanged.
+- **`coverageModel.computeCoverage`**: added optional `radiusM` param (defaulting to module constant `R`). All internal `R` references inside the loop replaced with `radius`. Phase 1/2 callers unchanged.
+- **`optimizer` module** (new IIFE after `coverageModel`):
+  - `generateCandidates(cells, opts)`: top 40 cells by `gap`, cell centroid, excludes candidates inside `noGoZones` (500m radius). `ponytail:` no OSM snapping in v1.
+  - `marginalValue(cells, candidate, sites, radiusM)`: marginal availability + delta coverage if candidate built.
+  - `greedySelect(cells, candidates, sites, budget, siteCost, minSpacingM, radiusM)`: budget-constrained greedy loop — picks highest availability/$, enforces 1km spacing via non-max suppression, recomputes marginal value after each pick. Guarantees `totalCost ≤ budget`, no two picks within `minSpacingM`.
+  - `scenarioCompare`: returns `{ optimized, obvious }` each with `picks`, `totalCost`, `coverageGain`.
+  - `portfolioCoverageGain`: deduped portfolio coverage delta (each cell counted once via nearest site — used by North Star).
+- **`economics` module** (new IIFE after `optimizer`):
+  - `demandShare(cells, site, radiusM, sumAllDemand)`: fraction of total demand within R of site.
+  - `perSite(ds, captureFactor, cityDailySwaps, revenuePerSwap, siteCapex)`: standalone per-site economics per F-F1. `paybackMonths = Infinity` when `revenuePerDay = 0`.
+  - `withRange(...)`: ±20% band varying all three inputs (revenuePerSwap, captureFactor, cityDailySwaps) simultaneously. Returns `{ low, mid, high }` for each output. Hard rule: no economic output produced without all three.
+  - `northStar(cells, existingSites, picks, capitalDeployed, cityDailySwaps, radiusM)`: deduped portfolio North Star (swaps/day per $1k). Uses `portfolioCoverageGain` not sum-of-sites. Cap: plan total swaps never exceed `cityDailySwaps`. Returns 0 when `capitalDeployed = 0`.
+- **`phase3State`** and `PHASE3_DEFAULTS`: new state block (does not mutate `phase2State`). 9 lever defaults transcribed exactly from dump F-A3: stationCapex=30000, batteries=20, batteryCapex=600, revenuePerSwap=1.50, captureFactor=0.6, cityDailySwaps=5000, R=1500, lambda=600, alpha=0.2. `siteCapex()` helper: `30000 + 20×600 = 42000`.
+- **`runPhase3(result, bbox, sites)`**: runs on cached data (no refetch). Rebuilds cells with current λ/α levers, calls `optimizer.scenarioCompare`, computes North Star, renders recommended markers, updates economics panel.
+- **`renderRecommendedLayer(picks)`**: green (#16a34a) distinct from stations blue (#2563eb). Follows `renderStationsLayer` IIFE pattern.
+- **`renderNoGoLayer(noGoZones)`**: red circle markers for painted no-go zones.
+- **Phase 3 HTML panel** (`#phase3-panel`): budget slider ($50k–$2M), 9 lever inputs each labeled "assumption", Reset defaults button, Buildability toggle, permanent "assumptions — edit me" banner naming `cityDailySwaps` as dominant uncertainty.
+- **`uiControls` IIFE extension**: wires budget slider, all 9 lever `change` handlers, reset-defaults button, buildability toggle (map click = add no-go zone, dblclick = clear all). All lever changes call `runPhase3` on cached data.
+- **`runPhase2`**: now calls `runPhase3(result, bbox, sites)` at the end so Phase 3 runs on every new city load + CSV upload.
+- **Self-check** (`?selftest=1`): extended from 5 to 9 checks, adding: greedySelect totalCost ≤ budget + spacing check; ±20% band low ≤ mid ≤ high including all 3 inputs; North Star deduped (finite + edge cases); Nairobi 1.15× validation target (prints WARN rather than hard fail per dump F-E4 spec).
 
-### `sample-stations.csv` (new)
-6 Nairobi stations within bbox `[36.65,-1.40,37.05,-1.16]` — lat,lng,batteries format. Placed so coverage is partial (not 0%, not ~100%).
+### `test_phase3.js` (new)
+86 assertions covering: generateCandidates (ordering, noGoZone exclusion), greedySelect (cost ≤ budget, minSpacing, edge cases), scenarioCompare structure, Nairobi 1.15× target (met: ratio=1.372 with SAMPLE_POIS), withRange ±20% band (all 3 inputs, low ≤ mid ≤ high, inverse payback), northStar deduped (edge cases), demandShare, optional param surgical changes, siteCapex formula, static source sweep.
 
-### `test_phase2.js` (new)
-101 assertions: weatherMult, buildGrid, demand decay+normalization, alpha/W weights, zero-demand guard, coverage (R=1500m), gap sigmoid (TAU=500m), zero-sites guard, CSV parseCSV (9 cases), static source sweep (35 checks).
+### `test_phase2.js` (updated)
+Removed now-legitimate Phase 3 terms (`optimizer`, `captureFactor`, `cityDailySwaps`, `budget`) from `PHASE3_FORBIDDEN` guard. Same pattern as the Phase 1→2 transition (see journal). 97/97 pass.
 
-## Riskiest / least-obvious parts for the tester
+### `test_phase1.js` (updated)
+Removed now-legitimate Phase 3 terms (`captureFactor`, `cityDailySwaps`) from `PHASE2_INDICATORS` guard. 141/141 pass.
 
-1. **Roads Overpass `out geom` fallback path**: the `fetchRoads` fallback returns `{ ways: [], source: 'fallback' }` which causes `computeRoadDensity` to return immediately (no-op), leaving `roadDensity=0` on all cells. Demand still renders from POI term alone. Verify this path doesn't NaN or blank the heatmap.
+---
 
-2. **`bboxClip` on LineString returns MultiLineString in Turf v7**: `turf.bboxClip` on a LineString can return either a LineString or MultiLineString depending on how many segments are clipped. The code handles both types. The test suite stubs `bboxClip` to return null (roads array is empty in tests), so the actual Turf behaviour at runtime is not exercised by unit tests. An integration test with a real roads payload would be valuable.
+## Test results
+- `test_phase1.js`: 141/141 PASS
+- `test_phase2.js`: 97/97 PASS  
+- `test_phase3.js`: 86/86 PASS
 
-3. **City switch race condition**: `_lastResult` and `_lastBbox` in `uiControls` are set on every `applyResult` call. If two cities load concurrently (fast typing in Nominatim search), the last one to resolve wins. Phase 1 already debounces; the stale-response risk is the same as Phase 1. No new regression introduced.
+---
 
-4. **`sample-stations.csv` fetch from local file**: Works when served via HTTP (e.g. `npx serve`). Fails with `fetch` when opened as `file://` due to CORS. The fallback in `map.on('load')` handles the error gracefully (empty sites array, coverage=0). Worth noting in QA.
+## Riskiest / least-obvious parts for tester and reviewer
 
-5. **`test_phase1.js` check for `tessellat` absent**: Phase 1's static sweep checked that `tessellat` (a Phase 2+ indicator) was absent. Phase 2 now legitimately adds a `// buildGrid: tessellate bbox` comment, so that one assert in `test_phase1.js` will fail. This is expected — the Phase 1 test was a forward-scope guard that's been superseded. The tester should note this as a known Phase 1 test incompatibility, not a regression.
+1. **greedySelect pool management** — The "too close" rejection path does `pool.splice(bestIdx, 1); continue`, then on the next iteration a different candidate wins. The success path does `pool = pool.filter(...)` which removes `pool[bestIdx]` plus all spacing-violated candidates. Reviewer should verify: (a) the spacing filter uses the newly-picked `pick` not the old `bestIdx` reference; (b) the loop terminates when all candidates are either too close or budget is exhausted.
+
+2. **North Star dedup** — `northStar()` calls `optimizer.portfolioCoverageGain()` which runs `computeCoverage` on the full portfolio (existing + picks) and subtracts the baseline. This is a single O(cells × all_sites) pass, not a sum-of-per-site passes. The cap `if (availabilityGained > cityDailySwaps) availabilityGained = cityDailySwaps` is the dump F-G2 ceiling.
+
+3. **±20% band correctness** — `withRange` varies all three inputs simultaneously (all ×0.8 for low, all ×1.2 for high). This is NOT independent variation — it's a correlated worst/best case. The test asserts `revenuePerDay.low = 0.8^3 × mid` which confirms all three inputs contribute. Reviewer: check this matches dump F-F2 intent.
+
+4. **λ/R/α threading** — `computeDemand` now accepts `lambdaM`/`alphaVal`; `computeCoverage` accepts `radiusM`. All default to existing constants. The test asserts identical output when called with and without explicit defaults. Risk: any call site that relies on positional argument count (there are none in Phase 1/2 code since the params are appended, not inserted).
+
+5. **Nairobi 1.15× target** — Achieved 1.372× ratio with SAMPLE_POIS at $500k budget. The obvious path ignores overlap (picks highest-demand candidates regardless of spacing) so it clusters in the same area; the greedy path spreads picks for marginal coverage gain. If the tester sees this below 1.15 with different data, it is a flag not a hard failure per spec F-E4.
+
+6. **Phase 3 panel position** — Panel is `position: absolute; top: 10px; left: 10px` which overlaps the provenance panel (also at `bottom: 28px; left: 10px`). No collision at most zoom levels but tester should verify the UI is usable.

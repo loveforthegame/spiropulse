@@ -374,10 +374,11 @@ assert(!SRC.includes('@turf/turf@latest'), 'Turf not using @latest');
 assert(!SRC.includes('ANTHROPIC_API_KEY'), 'ANTHROPIC_API_KEY absent');
 assert(!SRC.includes('sk-ant-'), 'no Anthropic token in source');
 
-// Phase 3+ scope not present
-const PHASE3_FORBIDDEN = ['optimizer', 'captureFactor', 'cityDailySwaps', 'scorecard', 'revenueRange', 'swapRange', 'budget', 'globe', 'viz-3d', 'api/summary'];
-for (const f of PHASE3_FORBIDDEN) {
-  assert(!SRC.includes(f), `Phase 3+ artifact "${f}" absent`);
+// Phase 4+ scope not present (Phase 3 artifacts are now legitimate — superseded guards removed)
+// Removed from guard: 'optimizer', 'captureFactor', 'cityDailySwaps', 'budget' — Phase 3 legitimate.
+const PHASE4_FORBIDDEN = ['scorecard', 'revenueRange', 'swapRange', 'globe', 'viz-3d', 'api/summary'];
+for (const f of PHASE4_FORBIDDEN) {
+  assert(!SRC.includes(f), `Phase 4+ artifact "${f}" absent`);
 }
 
 // demandModel and coverageModel IIFEs present

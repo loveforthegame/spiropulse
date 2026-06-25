@@ -263,19 +263,15 @@ const FORBIDDEN = [
   'swapRange',
 ];
 
-// csv/CSV are common words — only flag if they appear as standalone feature code (not in comments)
-// We check for api/summary and captureFactor as clear Phase 2+ indicators
-// 'tessellat' removed from PHASE2_INDICATORS: Phase 2 legitimately adds a
-// '// buildGrid: tessellate bbox' comment; removing this superseded forward-scope guard.
-const PHASE2_INDICATORS = [
+// Phase 4+ indicators — 'captureFactor', 'cityDailySwaps' removed: Phase 3 legitimate.
+// 'tessellat' was removed when Phase 2 shipped; 'captureFactor'/'cityDailySwaps' removed now.
+const PHASE4_INDICATORS = [
   'api/summary',
-  'captureFactor',
-  'cityDailySwaps',
   'scorecard',
   'revenueRange',
   'swapRange',
 ];
-for (const f of PHASE2_INDICATORS) {
+for (const f of PHASE4_INDICATORS) {
   assert(!SRC.includes(f), `later-phase indicator "${f}" absent`);
 }
 
