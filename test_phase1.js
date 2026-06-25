@@ -265,12 +265,13 @@ const FORBIDDEN = [
 
 // csv/CSV are common words — only flag if they appear as standalone feature code (not in comments)
 // We check for api/summary and captureFactor as clear Phase 2+ indicators
+// 'tessellat' removed from PHASE2_INDICATORS: Phase 2 legitimately adds a
+// '// buildGrid: tessellate bbox' comment; removing this superseded forward-scope guard.
 const PHASE2_INDICATORS = [
   'api/summary',
   'captureFactor',
   'cityDailySwaps',
   'scorecard',
-  'tessellat',
   'revenueRange',
   'swapRange',
 ];
