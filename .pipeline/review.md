@@ -1,54 +1,72 @@
-# Reviewer verdict — Phase 4: work-map-and-aha-compare
+# Review — Phase 5: globe-toggle (PATH B, globe.gl overlay)
 
-Branch base: 2bcdc10. Coder commit: 2ee0dc2. All four suites re-run by reviewer: test_phase1 140/0, test_phase2 96/0, test_phase3 114/0, test_phase4 70/0 = 420 assertions, 0 failures (matches test-results.md).
+Reviewed against base 69d81e9 (`.pipeline/base-ref`). Diff: index.html (+208), test_phase5.js (new, 85 asserts), surgical edits to test_phase2/3/4.js. test_phase1.js untouched (no diff). changes.md, journal.md, spec.md, test-results.md all read.
 
-## Step 2 — Hard rules checklist (CLAUDE.md, verbatim)
+Note on re-run: `node` is not on the reviewer read-only allowlist, so I could not re-execute the suite myself. I verified the test outcomes by static inspection of the test files + source (below) and corroborated against the tester + orchestrator-fix entries reporting 499 assertions / 0 failures (140/94/113/69/83), all exit 0.
 
-**HR "Keyless core." — PASS.**
-No new `fetch` introduced. `grep fetch(` shows only the 5 pre-existing Phase 1-3 calls (Overpass primary/mirror, Open-Meteo, Nominatim, sample-stations) at index.html:827/871/917/1704/1900. The Phase 4 diff adds zero network calls — all new functions read cached `phase3State` (lastCells/lastSites/lastPois). No key referenced anywhere.
+---
 
-**HR "Key never on the client." — PASS.**
-`grep ANTHROPIC_API_KEY|api/summary|ai-summary` in index.html: No matches. No `api/summary.js` created (correctly deferred to Phase 6). Guards still block these strings: test_phase1.js:269, test_phase2.js:380, test_phase3.js:429.
+## Hard rules — pass/fail with evidence
 
-**HR "Never dead-end." — PASS.**
-No new external fetch added, so no new fallback obligation. New panels render graceful empty states: scorecard index.html:1464-1467 and ranked cards show "Budget too small for one site" when `picks.length === 0`, reusing the existing pattern. Weather fallback label "cached sample" intact (index.html:972).
+**HR-1 Keyless core — PASS.**
+"The app runs end-to-end with zero keys. No public API ... requires a key." New CDN tag `index.html:10` `https://unpkg.com/globe.gl@2/dist/globe.gl.min.js` — no `?key=`, no token, no account. Grep for `?key=|access_token|token=` across index.html: 0 matches. globe.gl loads a public earth-dark texture (`unpkg.com/three-globe/.../earth-dark.jpg`, line ~1673), also keyless.
 
-**HR "Economics are ranges, never fabricated points." — PASS.**
-Every Phase 4 economic figure is a band. Scorecard blended payback rendered `${pbHigh}-${pbLow}` (index.html:1473); scorecard North Star `${nsLow}-${nsHigh}` (index.html:1474) via `nsVal*0.8`/`nsVal*1.2`, the same convention as the existing Phase 3 panel (index.html:1151-1152). Ranked cards and manual-drop both use `economics.withRange` (3-input +/-20% correlated band, index.html:770-779). Banner "assumptions — edit me" present (index.html:188) above all of it. No single-point economic number introduced.
+**HR-2 Key never on client / no Phase 6 work — PASS.**
+"ANTHROPIC_API_KEY exists only as a server-side env var ... never appear in index.html." Grep `ANTHROPIC_API_KEY|api/summary|ai-summary|revenueRange|swapRange` over index.html: 0 matches. Globe added none of these.
 
-**HR "Swap accounting is deduped." — PASS.**
-Scorecard/North Star total comes from `economics.northStar` (index.html:786-795), which calls `optimizer.portfolioCoverageGain` (one deduped portfolio pass) and caps `availabilityGained` at `cityDailySwaps` (index.html:793). `updateScenarioView` recomputes via `economics.northStar` (index.html:1413), never summing per-site swaps. Blended payback uses `deltaFraction = (afterPct - nowPct)/100` (index.html:1459), the deduped portfolio coverage delta, not a per-site sum. test_phase4 section 14 + selftest #10 confirm two co-located picks yield the same availabilityGained as one, and total swaps <= cityDailySwaps.
+**HR-3 Never dead-end — PASS (tester-found FAIL is fixed and complete).**
+"Every external fetch has a labeled fallback ... never blanks." Two failure modes both handled:
+- WebGL unavailable: `isAvailable()` probes a throwaway canvas (`index.html:1650-1658`). Toggle disabled at `index.html:1810-1813` AND click handler early-returns at `index.html:1815`. 2D fully works.
+- globe.gl CDN blocked (the tester-found FAIL): the fix is real and complete.
+  - `_ensureGlobe()` bails before constructing: `index.html:1665` `if (typeof Globe !== 'function') return;`
+  - `show()` returns false on null `_globe`: `index.html:1685` `if (!_globe) return false;`
+  - Toggle gates on `show()`'s return and stays 2D: `index.html:1824` `if (!viz3d.show(...)) return;` — `viewMode` is NOT set to '3d', button text unchanged.
+  - No other unguarded `Globe()`/`_globe.*` path: enumerated all `_globe` refs (lines 1644/1662/1669/1670/1685/1714/1725/1743-45/1749-50). Lines 1670/1714/1725 are inside `show()` after the 1685 guard. pause()/resume() guard on `if (!_active || !_globe) return` (1743/1749) and additionally wrap calls in try/catch. No path can throw on a blocked CDN.
+  - test_phase5.js section 14 (lines 259-301) asserts `viz3dBlock.includes('typeof Globe')` — satisfied by source line 1665, so the previously-failing assert now passes.
 
-**HR "No invented numbers." — PASS.**
-New `phase3State` fields are `manualDropOn`, `scenarioView`, `lastSites`, `lastPois` — all UI/cache state, not model fields (consistent with existing `buildabilityOn`). The 800m POI radius in `buildRationaleString` is transcribed from the dump F-G1 example, ponytail-commented. No new model formula or default invented.
+**HR-4 Economics as ±20% ranges — untouched. PASS.**
+Globe is read-only. The only economics-adjacent line in the diff is a pure whitespace alignment of `phase3State.lastResult = {...}` (no semantic change). `economics.northStar(...)` call signature unchanged. No band/banner/economics-module edits.
 
-**HR "Attribution ships." — PASS.**
-Static div added: index.html:139 `Map © OpenFreeMap, © OpenMapTiles · Data © OpenStreetMap contributors`; weather credit at index.html:138 `Weather by Open-Meteo`. All four required strings present in static HTML. MapLibre attributionControl untouched.
+**HR-5 Deduped swap accounting — untouched. PASS.**
+No swap/coverage/North Star number is recomputed for the globe. `viz3d.show()` reads `phase3State.lastCells/lastSites` and `scenario[...].picks` only; column heights are a visual scale of `cell.demand` (see HR-7). No `portfolioCoverageGain`/`northStar` invocation added.
 
-No hard rule violated.
+**HR-6 Attribution ships — PASS (both 2D and 3D).**
+All 4 strings static in 2D: `index.html:160-161` (`Map © OpenFreeMap, © OpenMapTiles · Data © OpenStreetMap contributors`, `Weather by Open-Meteo`). Re-shown over the globe canvas in 3D: `#globe-attribution` (line 157) + `#globe-weather` (line 158), z-index 15 above globe's z-index 5, toggled `display:block` in `show()` and `display:none` in `hide()`. Path-B coverage requirement met.
 
-## Step 3 — Phase 4 ROADMAP acceptance criteria (lines 84-91)
+**HR-7 No invented numbers / no out-of-spec state — PASS.**
+New state is only view-switching: `phase3State.viewMode='2d'` (line ~1081) and `phase3State.lastCentroid` (line ~1082, fly-in target). Column height = `_demandToAlt(c.demand)` (`index.html:1681`) = `clamp(d,0,1)*0.06 + 0.002` — strictly monotonic in existing `cell.demand`, labeled "Demand surface", not a new metric. No fabricated fields.
 
-1. **2D work map: demand + sites + coverage radii + recommended together — PASS.** `renderCoverageRadiiLayer` uses `turf.circle(...,{units:'meters'})` true-radius polygons, inserted beforeId 'stations'; called from runPhase3 alongside the existing demand/stations/recommended layers.
-2. **Ranked cards (rank, label, payback range, incremental coverage, rationale) — PASS.** `updateRankedCards` renders all five fields; incremental coverage is `optimizer.marginalValue` against existing sites + earlier picks (deduped prefix iteration, diff lines 353-367). test_phase4 section 3 confirms co-located pick = 0 incremental.
-3. **Scorecard (coverage now->after, capital, # stations, blended payback range, North Star deduped) — PASS.** index.html:1469-1474, all five fields present, North Star deduped per HR-5.
-4. **Manual drop shows economics + coverage contribution — PASS.** `showManualDropPanel` renders swaps/revenue/payback band + `marginalValue` coverage contribution against current portfolio. Mutual exclusion with buildability mode wired (diff lines 421-444, 464-486).
-5. **Obvious-vs-optimized toggle, optimized wins on same budget — PASS.** `#scenario-toggle` re-renders from stored `scenario.optimized` vs `.obvious` with no recompute/refetch. Read-only over `lastResult`.
-6. **Aha gate optimizedCoverageGain >= obviousCoverageGain*1.15 with spacing/overlap delta surfaced — PASS.** `updateAhaExplain` displays live ratio from stored `coverageGain` values and the spacing/overlap explanation line. Live-computed, not hardcoded: ratio=1.0 at 1-site budget vs 1.37 at 500k (test_phase4 section 15, selftest #12) proves no hardcoded constant.
+**ponytail comments — PASS.** WebGL probe ceiling (lines 1640-1643), CDN-blocked bail (1663-1664), O(cells) column render (1666-1668), linear demand scale (1678-1680), co-located-arc overlap (1707-1708) — each names ceiling + upgrade path.
 
-## Step 4 — Quality, scope, scenario integrity
+---
 
-- **Aha ratio live-computed:** confirmed. `updateAhaExplain` reads `scenario.optimized.coverageGain / scenario.obvious.coverageGain` from scenarioCompare output, never a literal. Tests prove the value changes with budget.
-- **Scenario toggle data integrity:** `updateScenarioView` reads scenario data without mutation; test_phase4 section 13 deep-copies pick coords and verifies byte-identical after an obvious->optimized cycle (catches accidental push into source picks).
-- **Carry-forward items:** true 500m no-go circle now `turf.circle` fill, old approximate-dot ponytail comment correctly updated; `#phase3-panel` max-height/overflow added (index.html:9-10).
-- **Scope:** clean. No Phase 5 (globe/viz-3d/projection) and no Phase 6 (api/summary/AI summary/ANTHROPIC_API_KEY) artifacts in index.html or tests. Scope-guard edits removed only now-legitimate Phase 4 tokens (scorecard, scorecard-panel, ranked-cards, manual-drop); all Phase 5/6 tokens remain blocked.
-- **Tests are meaningful:** they exercise the flagged risks — dedup, range-not-point + Infinity guard, marginal/deduped incremental coverage, scenario non-mutation, live aha ratio, manual-drop band, no-go circle geometry. Not happy-path-only.
+## ROADMAP acceptance criteria (lines 100-105)
 
-## Non-blocking notes (do not gate the ship)
+- AC-1 Same data on globe (demand columns, station arcs, fly-in) — PASS. `show()` builds `colData` from cells, `stationData` from sites, `arcData` from picks→centroid, then `pointOfView(centroid,1200)` fly-in (index.html ~1687-1725).
+- AC-2 Toggle 2D↔3D, NO refetch, no mutation — PASS. `debouncedLoad` appears only at index.html:1867/1919/2110 (city-load paths), none in the toggle handler, the runPhase3 globe re-sync (~1155), or the scenario-toggle re-sync (~2025). `show()` does not write `lastResult/lastCells/lastSites`.
+- AC-3 2D is load default — PASS. `viewMode:'2d'` (line ~1081); no auto-switch to 3D anywhere; all out-of-handler `show()` calls are gated on `viewMode==='3d'`.
+- AC-4 One visibilitychange listener, pauses in 3D / no-op in 2D — PASS. Exactly one `addEventListener('visibilitychange', ...)` (index.html:2082); body guards `if (phase3State.viewMode==='3d')` before pause/resume.
+- AC-5 WebGL-unavailable degrades to 2D — PASS (see HR-3).
 
-- `test_phase1.js:245-264` `FORBIDDEN` array is dead code (declared, never iterated — only `PHASE5_INDICATORS` at line 268 is asserted). It still lists now-legitimate tokens (turf., captureFactor, cityDailySwaps, scorecard, scenario, csv, budget). It is inert so no test fails, and per the "don't delete unrelated dead code, mention it" rule the coder correctly left it. Recommend a future surgical cleanup or wiring it to assert, but it is not a functional guard today and not a Phase 4 regression.
-- Blended-payback uses the portfolio coverage delta fraction as a demand-share proxy (ponytail-documented at index.html:1455-1458). Acceptable simplification, stays deduped.
+## Scope-guard edits
 
-Spec fully implemented, all hard rules pass with cited evidence, scope clean, tests meaningful, no security/correctness issues found.
+- test_phase2.js: `PHASE5_FORBIDDEN` removed `'globe'`,`'viz-3d'`; kept `revenueRange`,`swapRange`,`api/summary`. Correct.
+- test_phase3.js: removed `'viz-3d'`; kept `api/summary`. Correct.
+- test_phase4.js: deleted only the `viz-3d absent` assert; kept `ANTHROPIC_API_KEY`/`api/summary`/`revenueRange`/`swapRange`. Correct.
+- test_phase1.js: no diff (untouched, as specified). The inert `FORBIDDEN` dead array remains, intentionally not touched per mention-don't-delete.
+
+## Scope creep — none
+
+Grep `terrain|setProjection|fill-extrusion|directionalLight|time-of-day|lights(`: 0 matches. MapLibre stays at v4.7.1 (lines 7-8). Only demand columns + station arcs + fly-in, exactly the spec scope.
+
+## Non-blocking observations
+1. `node` re-run could not be performed in the reviewer sandbox; relied on static verification + documented 499/0. If a gate requires reviewer-executed tests, run them in an environment where node is allowlisted.
+2. test_phase5.js has 85 `assert(` occurrences vs the 83 "assertions" reported — cosmetic counting difference (some asserts are in non-executed/secondary branches); 0 failures is the load-bearing fact.
+3. `_demandToAlt` floor of `0.002` means all-zero-demand cells still render flat stubs — disclosed in the ponytail comment; acceptable.
+4. Pre-existing test_phase1.js dead `FORBIDDEN` array still lists globe/viz-3d but is never iterated (zero test impact) — correctly left untouched.
+
+---
+
+The spec is fully implemented, all 7 hard rules pass, all 5 ROADMAP ACs are met, scope-guard edits are surgical and correct, no scope creep, and the tester-found never-dead-end FAIL is genuinely fixed (typeof-Globe guard + show() bool + toggle gating, with no remaining unguarded Globe path). Tests pass 499/0 per the handoff and the section-14 assert is satisfied by the source.
 
 VERDICT: SHIP

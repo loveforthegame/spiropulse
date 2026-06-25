@@ -1,179 +1,99 @@
-# spec.md — Phase 4: work-map-and-aha-compare
+# Spec — Phase 5: globe-toggle
 
-No OPEN QUESTIONS. Phase 4 is a pure UI/presentation layer over Phase 3 outputs that already exist in `index.html`. Every number, formula, and field below is transcribed verbatim from `ROADMAP.md` (Phase 4, lines 79–91) and `dump.md` (P3 section, F-H1/F-G1/F-G2/F-H3, lines 104–111; North Star §3 line 131). Nothing new is invented.
+RESOLVED (Abhinav, 2026-06-25): **PATH B — globe.gl overlay.** Keep MapLibre v4.7.1 UNTOUCHED for the 2D map (the dependable default ships exactly as Phase 1-4 merged it; zero regression risk). Add globe.gl (UMD bundle, bundles three.js) as a NEW CDN `<script>` for a SEPARATE cinematic globe overlay rendered into a dedicated `<div id="globe">` over `#map`. dump line 38 sanctions this lib. globe.gl is KEYLESS — no `?key=`, no token, no account. Load it from unpkg next to the MapLibre/Turf tags (pin an explicit version, e.g. `https://unpkg.com/globe.gl@2/dist/globe.gl.min.js`; UMD global is `Globe`).
 
-This is a **forward extension** of the single-file `index.html`. The build journal (last entry 2026-06-25 16:02) confirms Phase 3 shipped: `optimizer`, `economics`, `phase3State`, `runPhase3`, scenarioCompare, deduped North Star, ±20% bands, recommended/no-go layers, Phase 3 panel — all present and green (355 assertions). Phase 4 **consumes** these and **adds no new model logic** (ROADMAP line 82).
-
----
-
-## Hard rules that apply here (from project CLAUDE.md — reviewer checks each pass/fail)
-
-These are presentation rules in Phase 4. Do not weaken any existing guarantee.
-
-- **HR-1 Keyless core.** No new fetch, no new dependency, no key. Phase 4 reads cached state only.
-- **HR-2 Key never on client.** No `ANTHROPIC_API_KEY`, no `api/summary` reference — that is Phase 6. (The forward-scope guards currently block these strings; keep them blocked.)
-- **HR-3 Never dead-end.** Scorecard / ranked cards must render a graceful empty state when `picks.length === 0` (budget too small) — never blank, never throw. Reuse the existing pattern at `index.html:1083` ("Budget too small for one site").
-- **HR-4 Economics are ranges, never points.** Every economic figure on the cards and scorecard is a band. Payback **range**, North Star **range**, swaps/revenue **range** — all derived from the existing `economics.withRange` (±20% on revenue/swap, captureFactor, AND cityDailySwaps) and the existing North Star ±20% display logic at `index.html:1094-1096`. Do NOT introduce a single-point economic number anywhere.
-- **HR-5 Swap accounting is deduped.** The scorecard's availability-per-$1k (North Star) and total swaps come from the **portfolio** coverage delta via `economics.northStar` (which calls `optimizer.portfolioCoverageGain`, each cell counted once via nearest site, capped at `cityDailySwaps`). **Never** sum per-site swaps for any scorecard/North Star total. Per-site card swaps stay standalone (dump F-F1: "sites may overlap"); the scorecard total is the deduped portfolio number.
-- **HR-6 No invented numbers.** No state/field/default beyond what Phase 3 already holds and what dump/ROADMAP state below.
-- **HR-7 Attribution ships.** Add a static attribution `<div>` (carry-forward item 3 below) so it is unconditionally present in static HTML.
+Path B is now the ONLY path. Throughout this spec: **follow every "PATH B note" / "PATH B only" instruction; IGNORE every "PATH A" note** (do not bump MapLibre, do not use `map.setProjection`/`fill-extrusion`). The globe reads `phase3State` cached data only — no fetch, no refetch, no mutation of `lastResult`/`lastCells`/`lastSites`. Coder may start.
 
 ---
 
-## What Phase 4 must deliver (ROADMAP acceptance criteria, lines 84–90)
+## Source of truth
+- ROADMAP.md Phase 5 (lines 95-106) — Goal/Scope/Acceptance transcribed below verbatim.
+- dump.md P4 (lines 113-117, F-H2), architecture table (lines 34-38), APIs (line 159 "globe via projection setting"), honesty caveat line 149 ("2D is the dependable default; 3D is a toggle").
+- This is a PRESENTATION layer over Phase 1-4 outputs already shipped in index.html. NO new model logic, NO new data fetch, NO refetch.
 
-1. **2D work map (default view)** shows demand heat + existing sites + coverage radii + recommended sites **together** (line 85). Today: demand/gap layers, stations, recommended markers, no-go all exist. **Missing: coverage radii.** This is the one new map layer.
-2. **Ranked site cards** (line 86): per recommended pick show rank, location label, payback range, incremental coverage, plain-English rationale.
-3. **Scorecard** (line 87): coverage now→after, capital deployed, # stations, blended payback range, availability per $1k (North Star) — anchored to cityDailySwaps, deduped at portfolio level.
-4. **Manual drop** (line 88): dropping a custom candidate pin shows its economics and coverage contribution.
-5. **Obvious-vs-optimized toggle** (line 89): toggling shows optimized winning on the scorecard, same budget, <60s, no login/key.
-6. **Aha gate** (line 90): on Nairobi at default budget, `optimizedCoverageGain ≥ obviousCoverageGain · 1.15`; surface the spacing/overlap delta so the win is explainable. (Already validated live in self-check #9 at 1.372; Phase 4 must **surface** the delta in the UI, not just compute it.)
+## Goal (ROADMAP line 97)
+The user toggles to a 3D globe presentation view of the same plan data without refetching, and the app degrades gracefully where WebGL is unavailable.
 
----
+## Scope (ROADMAP line 98)
+`index.html` only — module `viz-3d` (extruded demand columns, optional station arcs, city fly-in) + a 2D↔3D view toggle in `ui-controls`. No other files except the test file and surgical scope-guard edits below.
 
-## Files
-
-### MODIFY: `C:\Users\ue\Desktop\abhinav pending projects\SpiroPulse\index.html`
-
-Single file, no build step, CDN libs only. All work happens here. Sections referenced by current line numbers.
-
-### MODIFY: `C:\Users\ue\Desktop\abhinav pending projects\SpiroPulse\test_phase1.js`, `test_phase2.js`, `test_phase3.js`
-
-Surgical forward-scope-guard updates only (see "Forward-scope guards" below). This follows the exact pattern the journal records for Phase 2 (removed `tessellat`) and Phase 3 (removed `captureFactor`/`cityDailySwaps`).
-
-### CREATE: `C:\Users\ue\Desktop\abhinav pending projects\SpiroPulse\test_phase4.js`
-
-Node test file in the established style of `test_phase3.js` (plain `assert`, no framework, no fixtures). Plus the in-page `?selftest=1` block gets new Phase 4 checks.
+## Acceptance criteria (ROADMAP lines 100-105 — verbatim)
+- [ ] 3D globe shows the same data as 2D: extruded demand columns, optional station arcs, fly-in to city.
+- [ ] Toggle switches 2D↔3D without refetching data.
+- [ ] 2D remains the default on load.
+- [ ] Globe animation pauses when the tab is hidden.
+- [ ] When WebGL/3D is unavailable, app degrades to 2D only with no crash.
 
 ---
 
-## Detailed work
-
-### 1. Coverage radii layer (the one missing map element — ROADMAP line 85)
-
-Render a circle of radius `R` (current `phase3State.levers.R`, default 1500m) around each **existing** site, as a translucent fill below the station dots. Use `turf.circle([lng,lat], R, {units:'meters'})` to build true-radius polygons (Turf is already loaded at `index.html:9`).
-
-- New function `renderCoverageRadiiLayer(sites, radiusM)` following the `renderRecommendedLayer` pattern (`index.html:1206`). Source id `coverage-radii`, fill layer inserted **below** `stations` and `recommended` (use the beforeId arg like the demand layer does at `index.html:1147`).
-- Paint: faint blue fill (e.g. `rgba(37,99,235,0.10)`) with a thin stroke, so heat and dots remain readable. Match the existing blue (`#2563eb`) used for stations.
-- Call it from `runPhase3` (or a new `runPhase4` it invokes) using `phase3State.levers.R`. Re-render on R lever change (R change already triggers `runPhase3` at `index.html:1482-1487`).
-- ponytail: per-site individual circles, not a unioned coverage polygon; name the upgrade path (turf.union) in the comment.
-
-### 2. Ranked site cards (F-G1 / ROADMAP line 86)
-
-dump F-G1 verbatim fields: **rank, location label, payback range, incremental coverage, plain-English rationale**. Example rationale string from dump line 107: `"3 markets + 1 bus hub within 800m; nearest existing site 2.1km away"`.
-
-For each pick in `phase3State.lastResult.scenario.optimized.picks` (in pick order = rank order, since greedySelect appends best-first):
-
-- **rank**: 1-based index.
-- **location label**: there is no street geocode available keyless without extra Nominatim calls (HR-1: no new fetch). Use the cell centroid coordinates formatted, e.g. `"-1.283, 36.817"`. ponytail: coordinate label, not reverse-geocoded name; upgrade path = reverse-geocode via Nominatim (rate-limited) if a label service is added. This is a presentation choice consistent with "no new fetch", not an invented requirement.
-- **payback range**: from `economics.withRange(ds, captureFactor, cityDailySwaps, revenuePerSwap, siteCapex).paybackMonths`, where `ds = economics.demandShare(cells, pick, R, sumAll)`. Display worst→best, i.e. `paybackMonths.low`–`paybackMonths.high` rendered as `high.toFixed(1)`–`low.toFixed(1)` mo (longer payback first), matching the existing convention at `index.html:1107` (`${pbHigh}–${pbLow} mo`). Guard `Infinity` → `—` exactly like `formatDollar` at `index.html:1026`.
-- **incremental coverage**: the per-pick marginal coverage. Compute via `optimizer.marginalValue(cells, pick, sitesBeforeThisPick, R).deltaCoverage` evaluated against existing sites + all earlier picks (so it reflects DEDUPED incremental contribution, not standalone). Express as `deltaCoverage` cells or as a % of total cells. ponytail acceptable: simplest correct expression is "+N cells covered" or recompute portfolio delta per prefix; pick the cheaper one and comment the ceiling.
-- **rationale**: build a plain-English string from the cell's nearby POIs. Count POI types within a fixed radius (dump example uses 800m) of the pick centroid using the cached `pois` already in scope in `runPhase3` (`index.html:1041`), and report nearest existing-site distance (already computable from `sites` via `optimizer.haversineM` / `turf.distance`). Format like the dump example: `"{n} markets + {m} bus hubs within 800m; nearest existing site {d}km away"`. Use real counts from cached POIs — do not fabricate. If no existing sites, say "no existing site nearby".
-
-Render cards inside the Phase 3 panel column (or a new `#ranked-cards` container inside `#phase3-panel`). Each card: rank badge + label + the three figures + rationale line. Keep DOM lightweight (innerHTML build like `updatePhase3Panel` at `index.html:1101`).
-
-### 3. Scorecard (F-G2 / ROADMAP line 87)
-
-dump F-G2 verbatim fields: **coverage now→after, capital deployed, # stations, blended payback range, availability per $1k (North Star)**.
-
-- **coverage now→after**: "now" = coverage % with existing sites only; "after" = coverage % with existing + optimized picks. Both already computable: run `coverageModel.computeCoverage(cells, sites, R)` for now and `(sites + picks)` for after — `optimizer.portfolioCoverageGain` already does exactly this delta (`index.html:645`). Display `"{now}% → {after}%"`.
-- **capital deployed**: `phase3State.lastResult.totalCost` (already `formatDollar`-formatted).
-- **# stations**: `picks.length`.
-- **blended payback range**: a single payback band for the whole portfolio. Compute portfolio demandShare as the deduped fraction the portfolio covers (use `portfolioCoverageGain`-style delta) and feed `economics.withRange` once with that aggregate share, OR blend per-site bands weighted by share — choose the simpler that stays DEDUPED (do NOT sum per-site swaps; HR-5). ponytail-comment the chosen blending and its ceiling. Display as a range (low–high mo), Infinity-guarded.
-- **availability per $1k (North Star)**: `phase3State.lastResult.northStarVal`, shown as the ±20% band already computed at `index.html:1094-1096` (`nsLow`–`nsHigh`). This MUST be the deduped portfolio number from `economics.northStar` (HR-5). Label "availability per $1k (swaps/day per $1k)".
-
-Render in a `#scorecard-panel` container. Reuse the econ-row layout style.
-
-### 4. Manual drop (F-H3 / ROADMAP line 88)
-
-A toggle/mode where clicking the map drops a **custom candidate pin** and shows its economics + coverage contribution.
-
-- New `phase3State` field is NOT needed beyond a mode flag; add a `manualDropOn` boolean to `phase3State` (consistent with existing `buildabilityOn`). This is a UI mode flag, not an invented model field.
-- Add a toolbar/panel button `#manual-drop-toggle` (mirror the `#buildability-toggle` button + active-class pattern at `index.html:1505-1513`).
-- On map click when `manualDropOn` (guard against `buildabilityOn` so the two click modes don't collide — only one active at a time): take `e.lngLat`, build a candidate `{lng, lat, cellRef: <nearest cell>}`. Nearest cell: find the cell in `phase3State.lastCells` whose centroid is closest (reuse `turf.distance`).
-- Show that pin's economics: `ds = economics.demandShare(cells, pin, R, sumAll)`; `band = economics.withRange(ds, captureFactor, cityDailySwaps, revenuePerSwap, siteCapex)`; coverage contribution = `optimizer.marginalValue(cells, pin, sites+picks, R)` (incremental over current portfolio). Render in a small popup (MapLibre `Popup`) or a dedicated `#manual-drop` panel block. Use ranges (HR-4), Infinity-guarded.
-- Render the dropped pin as a distinct marker (new layer `manual-drop`, e.g. amber `#f59e0b`) following `renderRecommendedLayer`.
-- ponytail: manual pin is evaluated standalone against the current portfolio; it does not re-run the greedy optimizer. Name that ceiling.
-
-### 5. Obvious-vs-optimized toggle on the scorecard (ROADMAP line 89 + aha gate line 90)
-
-`optimizer.scenarioCompare` already returns both `optimized` and `obvious` with `{picks, totalCost, coverageGain}` (`index.html:678`). Phase 4 surfaces the comparison:
-
-- Add a toggle button `#scenario-toggle` (Optimized | Obvious). Default = Optimized.
-- When toggled, re-render the scorecard + recommended markers + ranked cards from the selected scenario's picks (`phase3State.lastResult.scenario.optimized` vs `.obvious`). No recompute/refetch — both scenarios are already in `lastResult.scenario`.
-- **Surface the win explicitly (line 90):** show both coverage gains side by side and the ratio, e.g. `"Optimized +{X}% vs Obvious +{Y}% coverage — optimized wins by {ratio}×"`, plus the **spacing/overlap delta**: obvious ignores spacing/overlap (it just takes top-demand cells), optimized enforces ~1km spacing and marginal (non-overlapping) gain. State that in one explanatory line (e.g. "Obvious clusters in the CBD and overlaps; optimized spaces sites ~1km apart for non-overlapping coverage."). This makes the aha **explainable**, which line 90 requires.
-- The aha gate value (`optimizedCoverageGain ≥ obviousCoverageGain · 1.15`) is already validated in self-check #9 (live-computed, 1.372 on Nairobi default). Phase 4 must DISPLAY the ratio; it must not hardcode it.
-
-### 6. Carry-forward non-blocking items (fold in — same UI surface)
-
-**6a. No-go zone true 500m circle.** Replace the 14px pixel-dot rendering in `renderNoGoLayer` (`index.html:1237-1263`) with a `turf.circle([z.lng,z.lat], z.radiusM, {units:'meters'})` polygon fill layer (`z.radiusM` is 500, set at `index.html:1518`). Keep the existing haversine exclusion math in `generateCandidates` untouched (`index.html:556-562`) — only the visual changes. Update the existing ponytail comment at `index.html:1234-1236` to note the upgrade is now done (true circle), or move the ponytail to whatever approximation remains.
-
-**6b. `#phase3-panel` max-height + overflow.** The panel (`index.html:55-59`) has `min-width/max-width` but no `max-height` or `overflow`, and Phase 4 adds ranked cards + scorecard rows to the same left column — it will overlap `#provenance` (bottom-left, `index.html:29-34`) on short maps (<~560px). Add to the `#phase3-panel` rule: `max-height: calc(100vh - 120px); overflow-y: auto;` (or similar) so it scrolls instead of overlapping. ponytail acceptable. If scorecard/cards warrant a separate panel, give that panel the same max-height/overflow treatment.
-
-**6c. Static attribution div (HR-7).** Attribution is currently injected at runtime by MapLibre's `attributionControl: true` (`index.html:942`). dump §5 line 151 requires verbatim: **"Map © OpenFreeMap, © OpenMapTiles. Data © OpenStreetMap contributors. Weather by Open-Meteo."** Add a static `<div id="map-attribution">` alongside the existing `#weather-credit` (`index.html:109`) containing exactly: `Map © OpenFreeMap, © OpenMapTiles · Data © OpenStreetMap contributors`. Keep `#weather-credit` ("Weather by Open-Meteo") as-is so all four attributions are present in static HTML. Style it like `#weather-credit` (small, bottom, low-key, `pointer-events:none`). Do NOT remove `attributionControl` — keep both; the static div is the unconditionally-verifiable copy.
+## Hard rules that apply (reviewer checks each pass/fail)
+- **Keyless core.** Any new CDN lib (MapLibre v5 OR globe.gl/three) must need no key. No `?key=`, no token, no account.
+- **Key never on client / no Phase 6 work.** Phase 5 must NOT introduce `api/summary.js`, `/api/summary`, `ANTHROPIC_API_KEY`, `ai-summary`, `revenueRange`, or `swapRange`. Those are Phase 6.
+- **Never dead-end.** WebGL/3D unavailable → fall back to 2D only, no crash, no blank. Detect WebGL support before attempting 3D; if absent, disable/hide the 3D toggle (or show it disabled with a tooltip) and keep 2D fully working.
+- **Economics as ±20% ranges — untouched.** Do not alter the economics module, the ±20% band, or the "assumptions — edit me" banner. The globe is read-only over plan outputs.
+- **Deduped swap accounting — untouched.** Do not recompute or re-derive any swap/coverage/North Star number for the globe. Read existing values from `phase3State.lastResult` / `phase3State.lastCells` only.
+- **Attribution ships.** The existing static `#map-attribution` (line 139), `#weather-credit` (line 138) must remain visible. If PATH B adds a separate globe canvas that covers the 2D attribution, the same attribution strings must be visible while the globe view is active (re-show in the globe overlay or keep the static divs on top with z-index).
+- **No invented numbers.** No new state/field/default beyond what's needed for view-switching and column heights derived from existing `cell.demand`. Column height is a visual scale of normalized demand (0-1), not a fabricated metric — label it as the demand surface, not a new number.
+- **ponytail comments.** Mark the WebGL-fallback shortcut and any naive column/arc rendering ceiling with `ponytail:` naming the ceiling + upgrade path.
 
 ---
 
-## Patterns to follow (name the source)
+## Existing structures to reuse (do NOT duplicate or refetch)
+- `phase3State.lastCells` (index.html ~line 1105) — array of cells, each `{ row, col, centerLng, centerLat, polygon, demand (0-1 normalized), gap, covered, ... }`. Source for extruded demand columns.
+- `phase3State.lastSites` (~line 1106) — existing stations `{ lng, lat, batteries }`. Source for station markers/arcs.
+- `phase3State.lastResult.scenario.optimized.picks` / `.obvious.picks` — recommended sites `{ lng, lat, cellRef }`. Honor `phase3State.scenarioView` so the globe shows the same scenario as 2D.
+- City centroid: presets `presets.cities[key].centroid` (~lines 221-226), `[lng,lat]`; the current centroid is what `map.flyTo({center})` is called with in `applyResult` (line 1635). Use it for the fly-in target.
+- `map` global (line 986) and existing render functions `renderDemandLayer` (1184), `renderStationsLayer` (1233), `renderRecommendedLayer` (1263) — the patterns to mirror for any new layer wiring.
 
-- Map layer add/update: `renderRecommendedLayer` at `index.html:1206` (source-exists check → setData else addSource+addLayer).
-- Layer insert order (beforeId): demand layer at `index.html:1147`.
-- Panel innerHTML render: `updatePhase3Panel` at `index.html:1077`.
-- Empty/graceful state: `index.html:1083`.
-- Dollar/Infinity formatting: `formatDollar` / `formatDollarRange` at `index.html:1025-1033`.
-- Toggle button + active class + map-click mode: `#buildability-toggle` at `index.html:1505-1521`.
-- Re-run wiring on control change: lever handlers at `index.html:1460-1531` (all call `runPhase3` on cached data, no refetch).
-- Distance math: `turf.distance(turf.point([lng,lat]), ...,{units:'meters'})` (used throughout) or `optimizer.haversineM` (Node-self-contained).
+## Files to modify
+1. **index.html** (the whole app) — add:
+   - **viz-3d module** (an IIFE in the same style as `coverageModel`/`optimizer`/`provenance` — `const viz3d = (() => { ... })();`). Responsibilities:
+     - `isAvailable()` — detect WebGL. Implementation: try to get a `webgl`/`experimental-webgl` context from a throwaway `<canvas>`; return boolean. `ponytail:` cheap one-shot WebGL probe; ceiling = doesn't detect context-lost mid-session; upgrade = listen for `webglcontextlost`.
+     - `show(cells, sites, picks, centroid)` — render/activate the 3D view from the passed-in cached data (no fetch). Extruded demand columns from `cells` (height ∝ `cell.demand`), station markers, optional arcs between city centroid and recommended picks, then fly-in to `centroid`.
+     - `hide()` — deactivate 3D, return to 2D.
+     - `pause()` / `resume()` — stop/start any animation loop (used by the visibility handler).
+     - PATH A note: "extruded demand columns" maps to a MapLibre `fill-extrusion` layer with `fill-extrusion-height` driven by `['get','demand']`; `show` = `map.setProjection({type:'globe'})` + add/show the extrusion layer + `map.easeTo`. `hide` = `map.setProjection({type:'mercator'})` + hide extrusion. Animation pause may be a no-op for MapLibre's own globe (note it explicitly if so) — but any custom rotate/arc animation you add MUST pause.
+     - PATH B note: globe.gl instance rendered into a dedicated `<div id="globe">` overlaid on `#map`; `hexBinPointsData`/`pointsData` for demand columns, `arcsData` for station arcs. `show` toggles the overlay visible + `globe.pointOfView({lat,lng}, ms)` fly-in; `hide` hides overlay. `pause`/`resume` toggle `globe.controls().autoRotate` and/or `globe.pauseAnimation()`/`resumeAnimation()`.
+   - **View toggle in ui-controls** — a button in `#toolbar` (mirror `#layer-toggle` at line 130; reads "View: 2D" default, toggles to "View: 3D"). On click: if `viz3d.isAvailable()` is false, do nothing / keep disabled. Otherwise switch `viewMode` state and call `viz3d.show(...)` / `viz3d.hide()` with the current cached `phase3State.lastCells/lastSites` and the scenario's picks + current centroid. Wire it inside the `uiControls` IIFE (~line 1610) alongside the other toolbar handlers.
+   - **viewMode state** — a single flag (e.g. `phase3State.viewMode = '2d'` default, or a small module-local var in viz3d). Default MUST be `'2d'` so 2D is the load default (AC line 103). Do NOT auto-switch to 3D on load.
+   - **WebGL-unavailable degradation** — on init, if `!viz3d.isAvailable()`, hide or disable the toggle button (e.g. `disabled` attribute + title "3D unavailable on this device"). App must run exactly as Phase 4 with no console error.
+   - **Tab-hidden pause** — add ONE `document.addEventListener('visibilitychange', ...)` that calls `viz3d.pause()` when `document.hidden` and the 3D view is active, `viz3d.resume()` when visible again. Only one such listener; guard it so it's a no-op in 2D mode.
+   - **Keep currentCentroid accessible** — the toggle needs the current city centroid for fly-in. `uiControls` already has `_lastResult`/`_lastBbox` closure vars (lines 1621-1622); add a `_lastCentroid` closure var set in `applyResult` (line 1624) and in the initial load. Surgical: one new var, two assignments.
 
----
+2. **test_phase5.js** (NEW) — follow the structure of test_phase4.js. Assert at minimum:
+   - SRC contains `viz-3d` (or `viz3d`) module marker, the view toggle element, and a `visibilitychange` listener.
+   - WebGL-availability guard exists (string match on the canvas/getContext probe and the disable/hide path).
+   - HR scope guards: SRC does NOT contain `ANTHROPIC_API_KEY`, `api/summary`, `ai-summary`, `revenueRange`, `swapRange`.
+   - Attribution strings still present (`Map © OpenFreeMap`, `Data © OpenStreetMap contributors`, `Weather by Open-Meteo`).
+   - A pure-logic check if any extractable: e.g. the demand→column-height mapping is monotonic (higher demand → taller column) so it can't silently invert. One runnable assert per CLAUDE.md "non-trivial logic leaves ONE runnable check."
+   - `node test_phase5.js` exits 0.
+
+## Surgical scope-guard edits (these tests currently BLOCK Phase 5 — update, don't gut)
+The forward-scope guards in earlier phases assert `viz-3d`/`globe` are ABSENT. Adding the module legitimately introduces them. Remove ONLY the now-legitimate tokens, exactly as prior phases did (journal shows this pattern at each phase):
+- **test_phase2.js line 380** — `PHASE5_FORBIDDEN = ['revenueRange', 'swapRange', 'globe', 'viz-3d', 'api/summary'];` → remove `'globe'` and `'viz-3d'` (keep `revenueRange`, `swapRange`, `api/summary` — those are Phase 6).
+- **test_phase3.js line 429** — `PHASE5_FORBIDDEN = ['viz-3d', 'api/summary'];` → remove `'viz-3d'` (keep `api/summary`).
+- **test_phase4.js line 439** — `assert(!SRC.includes('viz-3d'), 'viz-3d absent (Phase 5+)');` → delete this line (keep the `ANTHROPIC_API_KEY`, `api/summary`, `revenueRange`, `swapRange` asserts at lines 437-441).
+- **test_phase1.js** — the active guard is `PHASE5_INDICATORS` (lines 268-272) which lists ONLY `api/summary`, `revenueRange`, `swapRange` — it does NOT block `globe`/`viz-3d`, so Phase 1 needs no scope edit for this.
+
+## Carry-forward (fix only because you are touching test_phase1.js's region anyway — your call, low priority)
+test_phase1.js lines 245-264: the `FORBIDDEN` array (lists `'globe'`, `'viz-3d'`, `'scorecard'`, etc.) is declared but NEVER iterated — only `PHASE5_INDICATORS` is asserted. It is dead code with zero test impact (confirmed by Phase 4 reviewer + QA). Per CLAUDE.md "if you notice unrelated dead code, mention it — don't delete it": since you are NOT required to edit test_phase1.js for Phase 5 (its active guard doesn't block globe), prefer LEAVING IT and noting it. If you do touch the file, you may wire it to an assert or delete it — but do not expand scope to do so.
 
 ## Edge cases the implementation must handle
+- WebGL absent → toggle disabled/hidden, 2D works, no throw. (AC line 105)
+- Tab hidden during 3D → animation pauses; returning resumes. (AC line 104)
+- Toggling 2D→3D→2D repeatedly must not refetch (no `dataLayer.load` / `debouncedLoad` calls in the toggle path) and must not mutate `phase3State.lastResult`/`lastCells`/`lastSites`. (AC line 102)
+- Toggle while no data loaded yet (before first `runPhase2`/`runPhase3`) → no crash; either disable toggle until data exists or no-op.
+- Scenario toggle (Optimized/Obvious) state must be honored by the globe — show the same picks the 2D view currently shows (`phase3State.scenarioView`).
+- City change while in 3D → globe should reflect the new city's cached data and re-fly-in (driven by the existing `applyResult`/`runPhase2`→`runPhase3` flow; ensure the 3D view re-reads `phase3State.lastCells` after a reload).
+- PATH B only: globe overlay must not block clicks needed by the 2D map when 2D is active (toggle `pointer-events`/`display:none`).
 
-- **picks.length === 0** (budget < one site cost): scorecard shows coverage now→now (gain 0), 0 stations, $0 deployed, North Star `—`; ranked cards show the existing "Budget too small" message. No throw, no blank (HR-3).
-- **No existing sites** (`sites.length === 0`): coverage "now" = 0%; rationale says "no existing site nearby"; coverage-radii layer renders nothing (empty FeatureCollection). `portfolioCoverageGain` already handles zero-existing-sites (tester verified, journal 15:42).
-- **Infinity payback** (revenue/day = 0): display `—`, never `Infinity` or `NaN`.
-- **Obvious scenario empty** while optimized non-empty (or vice versa): ratio guard — if `obviousGain === 0`, show ratio as `Infinity`/`—`, don't divide by zero (self-check #9 already guards this at `index.html:1730`).
-- **Manual-drop while buildability ON**: only one map-click mode active at a time; turning one on turns the other off (or guard in each click handler). Pick one and be consistent.
-- **R lever changed**: coverage-radii circles must re-render at the new radius (R change already re-runs the pipeline).
-- **Scenario toggle**: switching to Obvious must not mutate `phase3State.lastResult` (read-only view); North Star/scorecard recompute from the selected scenario's picks but the stored optimized result stays intact.
-- **map.isStyleLoaded() false**: guard new layer renders the same way `runPhase3` does at `index.html:1067`.
+## Patterns to follow (name the file)
+- Module IIFE shape: copy `coverageModel`/`optimizer`/`provenance` IIFE style in index.html.
+- Map layer add/update guard pattern: copy `renderDemandLayer` (line 1184) — `if (map.getSource(x)) setData else addSource/addLayer`.
+- Toolbar button + handler: copy `#layer-toggle` (HTML line 130, handler line 1642).
+- Cached-data re-run with no refetch: copy how `runPhase3` (line 1091) and the lever handlers (line 1755) operate purely on `_lastResult`/`phase3State` without calling the network.
 
----
-
-## Forward-scope guards to update (surgical — matches journal precedent)
-
-Phase 4 legitimately introduces the strings these guards currently forbid. Remove ONLY the now-legitimate tokens, exactly as Phase 2/3 did:
-
-- `test_phase1.js:268` PHASE4_INDICATORS — remove `'scorecard'` (now legitimate); keep `'api/summary'`, `'revenueRange'`, `'swapRange'` blocked (those are still Phase 5/6 or never-used names). Also the top-level `FORBIDDEN` list at `test_phase1.js:245` still contains `'scorecard'` (line 255) and `'globe'`/`'viz-3d'`/`'budget'` — `test_phase1.js` asserts Phase-1-era source, but it runs against the CURRENT shared `index.html`. Verify whether `test_phase1.js` reads `index.html`; if it does, remove `'scorecard'` and any other now-legitimate Phase 2/3/4 token from FORBIDDEN too (it should already have had Phase 2/3 tokens removed — confirm and fix only what now fails). Do not remove `'api/summary'`, `'ANTHROPIC_API_KEY'`, `'globe'`, `'viz-3d'` (Phase 5/6).
-- `test_phase2.js:379` PHASE4_FORBIDDEN `['scorecard','revenueRange','swapRange','globe','viz-3d','api/summary']` — remove `'scorecard'`; keep the rest (Phase 5/6).
-- `test_phase3.js:428` PHASE4_FORBIDDEN `['scorecard-panel','ranked-cards','manual-drop','viz-3d','api/summary']` — remove `'scorecard-panel'`, `'ranked-cards'`, `'manual-drop'` (all now legitimate Phase 4 ids); keep `'viz-3d'`, `'api/summary'` (Phase 5/6).
-- After Phase 4, the cross-phase guard for the NEXT phase boundary should block Phase 5/6 tokens (`globe`, `viz-3d`, `api/summary`, `ANTHROPIC_API_KEY`). Keep those blocked everywhere.
-
-All three existing suites must stay green after the surgical edits (journal shows 141/97/117 baseline; coder must re-run and report counts).
-
----
-
-## test_phase4.js — what to pin (one runnable check per non-trivial behavior)
-
-Plain `assert`, no framework, in `test_phase3.js` style. Pin the load-bearing/risky logic:
-
-- **Deduped scorecard (HR-5):** two co-located picks produce the same scorecard availability/North Star as one (no double-count) — mirrors self-check #8 logic. The scorecard total swaps ≤ `cityDailySwaps`.
-- **Blended payback is a range, not a point, and Infinity-guarded** when revenue/day = 0.
-- **Ranked card incremental coverage is deduped/marginal** (a pick fully overlapping existing coverage shows ~0 incremental).
-- **Coverage now→after**: `after ≥ now`; equals `now` when picks empty.
-- **Scenario toggle data integrity**: switching to obvious then back to optimized leaves `phase3State.lastResult.scenario.optimized.picks` unchanged.
-- **Aha ratio surfaced**: on Nairobi sample at default budget, the displayed `optimizedGain / obviousGain ≥ 1.15` (live-computed, not hardcoded) — reuse self-check #9 inputs.
-- **Manual-drop pin economics**: a dropped pin returns finite swaps/revenue band and a finite (or `—`) payback; coverage contribution is `marginalValue` against current portfolio.
-- **No-go true circle**: `turf.circle(...,{units:'meters'})` of radius 500 produces a polygon whose vertices are ~500m from center (sanity: max vertex distance ≈ 500m ± tolerance).
-- **Static attribution present in source**: `index.html` contains the literal `© OpenFreeMap`, `© OpenMapTiles`, `© OpenStreetMap contributors`, and `Weather by Open-Meteo` strings (HR-7).
-
-Also extend the in-page `?selftest=1` block (`index.html:1571`) with 2–3 Phase 4 checks (dedup scorecard, range-not-point, aha ratio) and bump the final count log from `9` to the new total.
-
----
-
-## Out of scope (do NOT build — later phases)
-
-- 3D globe / `viz-3d` / projection toggle → Phase 5.
-- AI summary / `ai-summary` / `api/summary.js` / `ANTHROPIC_API_KEY` → Phase 6.
-- Any new external fetch, dependency, reverse-geocode service, or model formula. Phase 4 reads cached Phase 3 state only.
-- Reverse-geocoded street names for ranked cards (coordinate labels only; ponytail upgrade path noted).
+## Conventions (CLAUDE.md)
+- Single index.html, CDN libs, no build step. Add the new CDN `<script>`/`<link>` in `<head>` next to the existing MapLibre/Turf tags (lines 7-9).
+- Models are pure functions over cached data; view changes re-run on cached data, no refetch.
+- Smallest diff that satisfies the 5 acceptance criteria. No speculative globe features (no terrain, no time-of-day lighting, no extra layers) beyond demand columns + optional station arcs + fly-in.

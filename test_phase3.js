@@ -426,7 +426,7 @@ assert(SRC.includes('const phase3State'), 'phase3State present');
 
 // Phase 5/6 artifacts are NOT present (scorecard-panel, ranked-cards, manual-drop are now Phase 4 legitimate)
 // 'scorecard-panel', 'ranked-cards', 'manual-drop' removed from guard — Phase 4 legitimate.
-const PHASE5_FORBIDDEN = ['viz-3d', 'api/summary'];
+const PHASE5_FORBIDDEN = ['api/summary'];
 for (const f of PHASE5_FORBIDDEN) {
   assert(!SRC.includes(f), `Phase 5/6 artifact "${f}" absent`);
 }
