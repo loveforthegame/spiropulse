@@ -1,100 +1,52 @@
-# Test Results — Phase 2: demand-surface-and-coverage
+# Test results — Phase 3: optimizer-and-economics
 
-## test_phase2.js — 101/101 passed
+## Run summary
 
-**weatherMult (7 assertions)**
-- Zero, undefined, and null precip all produce mult=1 (no NaN path)
-- 5mm and 100mm both clamp to 1.1 (max +10% cap)
-- 2.5mm produces exactly 1.05 (1 + 0.05)
-
-**buildGrid (14 assertions)**
-- 40×40 = 1600 cells, row/col indexing correct (first=0,0; last=39,39)
-- All 10 required fields present on each cell
-- All cell centers land inside the bbox
-
-**demand decay (4 assertions)**
-- Cell at POI center: demand=1.0 after normalization (correct: raw=w=1.0 is the max)
-- LAMBDA exported as 600
-- Cell at ~lambda meters from POI: demand ≈ exp(−actualDist/600), within 0.01 tolerance
-- Verified with 1-POI fixture (amenity=bus_station, w=1.0) so the decay formula is isolated
-
-**demand normalization (2 assertions)**
-- max demand = 1.0 exactly after normalization
-- All 1600 cells in [0,1]
-
-**alpha term + W weights (10 assertions)**
-- ALPHA=0.2 exported
-- All 9 type weights match spec exactly (bus_station 1.0 through fast_food/restaurant 0.4)
-
-**zero-demand guard (2 assertions)**
-- No POIs + no roads + precipitation=0 → all demand=0, no NaN; div-by-zero guard confirmed
-
-**coverage (4 assertions)**
-- R=1500 exported
-- 2-cell fixture: cell at site (dist=0) covered; cell 5.8km away not covered
-- coverage% = demand-weighted ratio: 0.8/(0.8+0.3)×100 = 72.72…, within 0.01
-
-**gap sigmoid (7 assertions)**
-- TAU=500 exported
-- sigmoid(0)=0.5, sigmoid(1)>0.5, sigmoid(−1)<0.5
-- At dist=R: gap = demand×0.5 = 0.3 exactly
-- Beyond R (dist=R+TAU): gap > 0.3; inside R (dist=R−TAU): gap < 0.3
-
-**zero-sites guard (2 assertions)**
-- coveragePct=0 and not NaN when sites array is empty
-
-**CSV parseCSV (11 assertions)**
-- Header row skipped; 1 valid row parsed with correct lat/lng/batteries values
-- lat=200 rejected with error naming "Row 1"
-- lng=200 rejected
-- batteries absent → undefined (not required)
-- negative batteries rejected
-- non-numeric lat/lng in a non-header row rejected
-- mixed 1-valid/1-invalid: 1 site + 1 error
-- empty string → empty result, no errors
-
-**static source sweep (35 assertions)**
-- Turf.js CDN pinned at @7.1.0, not @latest
-- No API keys (ANTHROPIC_API_KEY, sk-ant-)
-- All Phase 3+ forbidden strings absent: optimizer, captureFactor, cityDailySwaps, scorecard, revenueRange, swapRange, budget, globe, viz-3d, api/summary
-- demandModel and coverageModel IIFEs present
-- ponytail: comments present on roads fallback and O(cells×pois) loop
-- Constants LAMBDA=600, ALPHA=0.2, R=1500, TAU=500 in source
-- Phase 1 attribution still present (OpenFreeMap, Open-Meteo, Overpass)
-- Roads Overpass query with `way["highway"]` and `out geom` present
-- Roads fallback (ways: [], source: 'fallback') present
-- CSV upload, sample-stations.csv, coverage-panel, cov-pct, badge-sample, badge-uploaded, layer-toggle all present
-- Selftest block extended: weatherMult, sigmoid, parseCSV all exercised
-
----
-
-## test_phase1.js — 143/143 passed (after one surgical fix)
-
-**What was fixed:** `test_phase1.js` contained a forward-scope guard asserting `tessellat` is ABSENT from index.html. Phase 2 legitimately added the comment `// buildGrid: tessellate bbox …` in `demandModel`. This was a superseded guard — not a regression. The one-line removal of `'tessellat'` from `PHASE2_INDICATORS` was the correct fix. A comment was added to the test explaining why.
-
-**Confirmed: all Phase 1 functionality still passes** — toOverpassBbox ordering, all 6 city presets, confidenceLevel bands, 110-POI sample data, SAMPLE_WEATHER structure, static source sweep (no keys, attribution, Overpass/Nominatim/Open-Meteo URLs), Nominatim bbox conversion, badge format, debounce, session cache.
-
----
-
-## Coverage review against spec's non-trivial math
-
-The spec called out these paths to verify:
-
-| Path | Tested? | How |
+| File | Assertions | Failures |
 |---|---|---|
-| 40×40 grid build | Yes | 1600-cell count + field check + center-in-bbox |
-| demand = Σ w(type)·exp(−dist/λ) | Yes | 1-POI fixture, cell-at-POI=1.0 after norm |
-| λ=600 decay at exactly λ meters | Yes | bestCell≈600m from POI, demand≈exp(−actualDist/600) |
-| α·roadDensity term (α=0.2) | Indirectly — W weights verified, ALPHA=0.2 exported; direct roadDensity=1 injection not tested (roads array is empty in all tests, stub returns 0) |
-| min-max normalization 0–1 | Yes | max=1.0, all ∈ [0,1] |
-| zero-demand div-by-zero guard | Yes | no POIs + no roads → all 0, no NaN |
-| weather mult = 1+clamp(precip×0.02,0,0.1) | Yes | 0, null, undefined, 2.5, 5, 100mm |
-| coverage% demand-weighted, R=1500m | Yes | 2-cell fixture, exact ratio checked |
-| gap = demand·sigmoid((dist−R)/τ) | Yes | at R=0.5, beyond R>0.5, inside R<0.5 |
-| CSV validation (lat∈[−90,90], lng∈[−180,180], batteries≥0) | Yes | 9 cases including edge cases |
+| test_phase1.js | 141 | 0 |
+| test_phase2.js | 97 | 0 |
+| test_phase3.js | 117 | 0 |
+| **Total** | **355** | **0** |
 
-**One known gap (noted by coder, not a test failure):** The `computeRoadDensity` bboxClip path is not exercised by unit tests — the Turf stub returns null, so the loop never accumulates road lengths. The direct α·roadDensity contribution to raw demand is therefore untested in isolation. However: ALPHA=0.2 is confirmed exported, and W weights are confirmed correct. This is a noted integration-test gap, not a unit-test gap that could be plugged without a real Turf runtime.
+Coder-reported counts were 141 + 97 + 86 = 324. After tester added 31 new assertions to test_phase3.js the total is 355.
 
----
+## What was exercised
+
+### test_phase1.js (141 — unchanged)
+toOverpassBbox ordering for all 6 cities including negative-longitude and southern-hemisphere cases; all 6 city presets bbox+centroid exact match; confidenceLevel at every boundary (0, 99, 100, 299, 300, 1000); SAMPLE_POIS non-empty with all 9 required types; SAMPLE_WEATHER structure; static sweep (no keys, MapLibre pinned, attribution, Overpass selectors, debounce, Nominatim throttle, ponytail comments); Nominatim boundingbox conversion mapping; badge format and confidence CSS classes.
+
+### test_phase2.js (97 — unchanged)
+weatherMult at 0/null/undefined/cap/mid; buildGrid dimensions and field presence; demand decay formula at POI center and at distance λ; demand normalization max=1; W weights for all 9 types; zero-demand guard (no NaN, no div-by-zero); coverage covered/not-covered and demand-weighted %PCT; gap sigmoid at R, above R, below R; zero-sites guard; parseCSV happy path, lat/lng out of range, batteries optional/negative/non-numeric, mixed rows, empty input; static sweep (Turf pinned, Phase 4 artifacts absent, constants match spec, fallbacks present).
+
+### test_phase3.js (117 — 86 original + 31 new)
+
+**Original 86 covered:**
+generateCandidates top-40 ordering and noGoZone exclusion; greedySelect totalCost ≤ budget and min-picks invariant; greedySelect minSpacing (all pairs checked); greedySelect edge cases (budget < siteCost, empty candidates); scenarioCompare structure (both results have picks/totalCost/coverageGain, all finite ≥ 0); Nairobi 1.15× target (ratio=1.372 confirmed live); withRange low ≤ mid ≤ high for swapsPerDay and revenuePerDay; paybackMonths inverse ordering; all-three-inputs ×0.8 / ×1.2 exact math; cityDailySwaps included in band; paybackMonths=Infinity when ds=0; northStar finite ≥ 0; northStar=0 when capitalDeployed=0; northStar finite with extreme inputs; demandShare in [0,1] and =0 when sumDemand=0; computeDemand default params identical to explicit defaults; computeDemand different lambda changes output; computeCoverage default = explicit R=1500; larger R → higher coverage; siteCapex=42000; static sweep (no keys, Phase 4 artifacts absent, all 9 lever defaults exact, banner, band multipliers, portfolioCoverageGain present, buildability, ponytail comments, attribution, recommended layer green).
+
+**31 new assertions added — targeting flagged risky areas:**
+
+16. **greedySelect: all candidates too close to existing sites** — minSpacing=1e9 with existing site → picks=[], totalCost=0. Exercises the splice/continue branch until pool exhausted.
+
+17. **greedySelect: spacing enforced against existing sites (not just picks)** — candidate co-located with an existing site is rejected; a candidate 1200m from that existing site passes. Confirms the `[...sites, ...picks]` union check uses both arrays.
+
+18. **North Star dedup: overlapping picks don't double-count** — two co-located picks produce identical `availabilityGained` as one pick (same coverage fraction, double the capital → half the northStar). Proves portfolioCoverageGain is a single portfolio pass, not a sum-of-per-site.
+
+19. **North Star: plan total swaps capped at cityDailySwaps** — uses cityDailySwaps=100 with many picks; asserts `northStar × (capitalDeployed/1000) ≤ cityDailySwaps`.
+
+20. **computeDemand: NaN alphaVal falls back to default** — proves the isFinite guard on alphaVal rejects NaN and defaults to ALPHA, no NaN propagation. alpha=0 accepted without throwing, all-finite output.
+
+21. **clampLever: non-numeric/out-of-range inputs** — "abc", "", null, undefined, NaN, Infinity (all return min); numeric string "42.5" passes through; below-min and above-max clamp correctly; output is never NaN for any input (confirmed Infinity is treated as non-finite → min, matching the `!isFinite` guard).
+
+22. **Nairobi 1.15× confirmed from live output (not hardcoded)** — two identical calls produce the same ratio (deterministic); at budget=1 site ratio=1.0 (both paths pick same single candidate); the 500k ratio is a real computed number that varies with budget, not a constant.
+
+23. **portfolioCoverageGain: zero existing sites baseline** — gain in [0,1] when picks added from empty baseline; gain=0 when picks=[].
+
+## Notable findings
+
+- No bugs found. All spec constraints are met.
+- `clampLever(Infinity, ...)` returns `min` (not `max`) because `!isFinite(Infinity)` is true. This is correct per the implementation's intent (non-finite → safe minimum fallback). Spec says "never feed NaN into models" — this behavior satisfies that.
+- Nairobi 1.15× ratio of 1.372 is confirmed live from `scenarioCompare` output, verified deterministic across two calls, and confirmed it varies with budget (ratio=1.0 at 1-site budget).
+- North Star dedup proof: two co-located picks → same absolute swaps/day as one pick, confirming portfolioCoverageGain runs a single portfolio pass.
 
 STATUS: PASS

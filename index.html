@@ -1104,7 +1104,7 @@ function updatePhase3Panel(cells, sites, picks, totalCost, nsVal, l, sc) {
     <div class="econ-row"><span class="econ-label">Coverage gain:</span><span class="econ-val">${(phase3State.lastResult.scenario.optimized.coverageGain * 100).toFixed(1)}%</span></div>
     <div class="econ-row"><span class="econ-label">Swaps/day (1st site):</span><span class="econ-val">${band.swapsPerDay.low.toFixed(0)}–${band.swapsPerDay.high.toFixed(0)}</span></div>
     <div class="econ-row"><span class="econ-label">Revenue/day (1st site):</span><span class="econ-val">${formatDollarRange(band.revenuePerDay)}</span></div>
-    <div class="econ-row"><span class="econ-label">Payback (1st site):</span><span class="econ-val">${pbLow}–${pbHigh} mo</span></div>
+    <div class="econ-row"><span class="econ-label">Payback (1st site):</span><span class="econ-val">${pbHigh}–${pbLow} mo</span></div>
     <div class="econ-row"><span class="econ-label">North Star (swaps/$1k):</span><span class="econ-val">${nsLow}–${nsHigh}</span></div>
     <div style="font-size:10px;color:#888;margin-top:4px">All ranges ±20% on revenue/swap, captureFactor &amp; cityDailySwaps.</div>
   `;
