@@ -225,6 +225,209 @@ console.log('\n-- no fetch in view-toggle handler --');
   assert(!viz3dBlock.includes('dataLayer.load'), 'no dataLayer.load in viz3d module (no refetch)');
 }
 
+// ─── 13. No-mutation / no-refetch on toggle (string-level check, AC line 102) ─
+// viz3d.show() reads phase3State cached data — assert the toggle click handler
+// and the viz3d module body contain no dataLayer.load / debouncedLoad / fetch calls.
+
+console.log('\n-- no mutation / no refetch in toggle path --');
+
+{
+  // Isolate the view-toggle click handler block (between 'Phase 5: View toggle' and the CSV upload handler)
+  const toggleHandlerStart = SRC.indexOf('Phase 5: View toggle');
+  const toggleHandlerEnd   = SRC.indexOf('// CSV upload handler');
+  const toggleBlock = (toggleHandlerStart !== -1 && toggleHandlerEnd !== -1)
+    ? SRC.slice(toggleHandlerStart, toggleHandlerEnd)
+    : '';
+
+  assert(toggleBlock.length > 0, 'Phase 5 view-toggle handler block found in source');
+  assert(!toggleBlock.includes('debouncedLoad'),   'toggle handler: no debouncedLoad call (no refetch)');
+  assert(!toggleBlock.includes('dataLayer.load'),  'toggle handler: no dataLayer.load call (no refetch)');
+  assert(!toggleBlock.includes('fetch('),          'toggle handler: no fetch() call (no refetch)');
+
+  // viz3d module also must not contain any fetch/load
+  const viz3dBlock = SRC.slice(SRC.indexOf('const viz3d'), SRC.indexOf('const uiControls'));
+  assert(!viz3dBlock.includes('debouncedLoad'),    'viz3d module: no debouncedLoad (no refetch)');
+  assert(!viz3dBlock.includes('dataLayer.load'),   'viz3d module: no dataLayer.load (no refetch)');
+  assert(!viz3dBlock.includes('fetch('),           'viz3d module: no fetch() call (no refetch)');
+
+  // viz3d.show reads phase3State fields — assert show() signature uses cached params (cells, sites, picks, centroid)
+  assert(SRC.includes('show(cells, sites, picks, centroid)') ||
+         SRC.includes('show(cells,sites,picks,centroid)'),
+    'viz3d.show() signature takes cached (cells, sites, picks, centroid) — no network args');
+}
+
+// ─── 14. Globe CDN-undefined / never-dead-end hard rule ───────────────────────
+// HARD RULE: app must never dead-end. Coder flagged: if Globe CDN is blocked,
+// _ensureGlobe() calls Globe() and THROWS (Globe is not a function).
+// The spec requires a typeof Globe guard here (or equivalent try/catch).
+// This section checks for that guard and FLAGS the risk clearly if absent.
+
+console.log('\n-- Globe CDN-undefined guard (never-dead-end HR) --');
+
+{
+  const viz3dBlock = SRC.slice(SRC.indexOf('const viz3d'), SRC.indexOf('const uiControls'));
+
+  // Check 1: does a typeof Globe guard exist anywhere in viz3d block?
+  const hasTypeofGuard = viz3dBlock.includes('typeof Globe');
+
+  // Check 2: does _ensureGlobe have a try/catch that would prevent a throw?
+  const ensureGlobeStart = viz3dBlock.indexOf('function _ensureGlobe');
+  const ensureGlobeEnd   = viz3dBlock.indexOf('\n  }', ensureGlobeStart) + 4;
+  const ensureGlobeBody  = ensureGlobeStart !== -1 ? viz3dBlock.slice(ensureGlobeStart, ensureGlobeEnd) : '';
+  const hasEnsureTryCatch = ensureGlobeBody.includes('try {') || ensureGlobeBody.includes('try{');
+
+  // Check 3: does show() have a try/catch around _ensureGlobe call?
+  const showStart = viz3dBlock.indexOf('function show(');
+  const showEnd   = viz3dBlock.indexOf('\n  }', showStart) + 4;
+  const showBody  = showStart !== -1 ? viz3dBlock.slice(showStart, showEnd) : '';
+  const hasShowTryCatch = showBody.includes('try {') || showBody.includes('try{');
+
+  const isCDNDeadEndGuarded = hasTypeofGuard || hasEnsureTryCatch || hasShowTryCatch;
+
+  // This assert MUST fail if the guard is absent — it is a hard-rule (never-dead-end) violation.
+  // A CDN-blocked Globe() throws TypeError which propagates to the user's click handler uncaught.
+  assert(
+    isCDNDeadEndGuarded,
+    // ponytail: string-level check; upgrade = integration test with Globe=undefined injected
+    'HARD RULE (never-dead-end): Globe CDN-undefined guard present — typeof Globe check OR try/catch in _ensureGlobe/show()'
+  );
+
+  // Secondary: if guard IS absent, record it explicitly for the reviewer
+  if (!isCDNDeadEndGuarded) {
+    console.error('  RISK: _ensureGlobe calls Globe() with no typeof Globe guard and no try/catch.');
+    console.error('  If CDN is slow/blocked, the user click on View: 3D will throw an uncaught TypeError.');
+    console.error('  Fix: wrap _ensureGlobe body in try/catch OR add `if (typeof Globe !== "function") return;`');
+  }
+}
+
+// ─── 15. 2D is the load default — no auto-switch to 3D on load ───────────────
+
+console.log('\n-- 2D is the load default, no auto-switch to 3D --');
+
+{
+  // viewMode in phase3State must default to '2d'
+  assert(SRC.includes("viewMode:       '2d'") || SRC.includes("viewMode: '2d'"),
+    "phase3State.viewMode defaults to '2d'");
+
+  // viz3d.show() outside toggle handler must always be guarded by viewMode === '3d'.
+  // (The re-sync calls in runPhase3 and scenario toggle are only guarded — never unconditional.)
+  // This is verified by the guarded-calls assertion below.
+
+  // viz3d.show() is called in runPhase3 and scenario toggle but only guarded by viewMode === '3d'.
+  // Verify: every viz3d.show() call outside the toggle handler is gated by the viewMode check.
+  // Strategy: find all viz3d.show occurrences and assert each is preceded by viewMode === '3d'
+  // within a short context window (200 chars before).
+  const showOccurrences = [];
+  let searchFrom = 0;
+  while (true) {
+    const idx = SRC.indexOf('viz3d.show', searchFrom);
+    if (idx === -1) break;
+    showOccurrences.push(idx);
+    searchFrom = idx + 1;
+  }
+  // Every viz3d.show call outside the toggle handler should be guarded
+  const toggleHandlerStartIdx = SRC.indexOf('Phase 5: View toggle');
+  const toggleHandlerEndIdx   = SRC.indexOf('// CSV upload handler');
+  let ungardedShowFound = false;
+  for (const idx of showOccurrences) {
+    // Skip the call inside the toggle handler itself
+    if (idx >= toggleHandlerStartIdx && idx <= toggleHandlerEndIdx) continue;
+    const context = SRC.slice(Math.max(0, idx - 350), idx);
+    if (!context.includes("viewMode === '3d'")) {
+      ungardedShowFound = true;
+    }
+  }
+  assert(!ungardedShowFound,
+    'All viz3d.show() calls outside toggle handler are guarded by viewMode === \'3d\' (no auto-switch on load)');
+}
+
+// ─── 16. ONE visibilitychange listener — no-op in 2D ─────────────────────────
+
+console.log('\n-- ONE visibilitychange listener, no-op in 2D --');
+
+{
+  // Exactly one registration (already asserted in section 4 — re-assert for clarity)
+  const vcCount = (SRC.match(/visibilitychange/g) || []).length;
+  assert(vcCount === 1, 'exactly one visibilitychange addEventListener call', vcCount);
+
+  // The handler must guard on viz3d.isActive() OR phase3State.viewMode to be no-op in 2D
+  const vcStart = SRC.indexOf("'visibilitychange'");
+  const vcBlock = vcStart !== -1 ? SRC.slice(vcStart, vcStart + 300) : '';
+  const hasActiveGuard = vcBlock.includes('isActive') || vcBlock.includes("viewMode === '3d'") || vcBlock.includes('viewMode');
+  assert(hasActiveGuard,
+    'visibilitychange handler guards on 3D-active state (no-op in 2D)');
+
+  // pause() and resume() are called inside the visibilitychange listener
+  assert(vcBlock.includes('viz3d.pause') || SRC.slice(vcStart, vcStart + 400).includes('viz3d.pause'),
+    'viz3d.pause() called in visibilitychange handler');
+  assert(vcBlock.includes('viz3d.resume') || SRC.slice(vcStart, vcStart + 400).includes('viz3d.resume'),
+    'viz3d.resume() called in visibilitychange handler');
+}
+
+// ─── 17. All 4 attribution strings present AND re-shown in globe overlay ──────
+
+console.log('\n-- All 4 attribution strings present + globe overlay re-shows them --');
+
+{
+  // The 4 required strings
+  assert(SRC.includes('Map © OpenFreeMap'),               '(re-check) Map © OpenFreeMap present');
+  assert(SRC.includes('© OpenMapTiles'),                  '(re-check) © OpenMapTiles present');
+  assert(SRC.includes('Data © OpenStreetMap contributors'),'(re-check) Data © OpenStreetMap contributors present');
+  assert(SRC.includes('Weather by Open-Meteo'),           '(re-check) Weather by Open-Meteo present');
+
+  // PATH B: globe-attribution and globe-weather overlays carry these strings in the HTML
+  // so they are visible while globe canvas covers the static #map-attribution div.
+  // The div element (not the CSS rule) contains the text — find the HTML div, not the CSS selector.
+  const globeAttrDivIdx = SRC.indexOf('<div id="globe-attribution">');
+  const globeAttrDivText = globeAttrDivIdx !== -1 ? SRC.slice(globeAttrDivIdx, globeAttrDivIdx + 200) : '';
+  assert(
+    globeAttrDivText.includes('OpenFreeMap') || globeAttrDivText.includes('OpenMapTiles') || globeAttrDivText.includes('OpenStreetMap'),
+    'globe-attribution div element contains attribution text (visible over globe canvas)'
+  );
+  const globeWeatherDivIdx = SRC.indexOf('<div id="globe-weather">');
+  const globeWeatherDivText = globeWeatherDivIdx !== -1 ? SRC.slice(globeWeatherDivIdx, globeWeatherDivIdx + 100) : '';
+  assert(
+    globeWeatherDivText.includes('Open-Meteo') || globeWeatherDivText.includes('Weather'),
+    'globe-weather div element contains weather attribution text'
+  );
+
+  // z-index guard: globe-attribution must have a z-index that places it above the globe canvas
+  assert(
+    SRC.includes('z-index: 15') || SRC.includes('z-index:15') || SRC.includes('z-index: 1') ,
+    'globe-attribution has z-index > 0 (renders above globe canvas)'
+  );
+}
+
+// ─── 18. Surgical scope-guard edits verified in test_phase2/3/4.js ──────────
+
+console.log('\n-- scope-guard edits in test_phase2/3/4.js correct --');
+
+{
+  const t2 = fs.readFileSync(path.join(__dirname, 'test_phase2.js'), 'utf8');
+  const t3 = fs.readFileSync(path.join(__dirname, 'test_phase3.js'), 'utf8');
+  const t4 = fs.readFileSync(path.join(__dirname, 'test_phase4.js'), 'utf8');
+
+  // test_phase2: globe and viz-3d removed from PHASE5_FORBIDDEN; revenueRange/swapRange/api-summary KEPT
+  const t2ForbiddenLine = (t2.match(/PHASE5_FORBIDDEN\s*=\s*\[([^\]]*)\]/) || ['',''])[1];
+  assert(!t2ForbiddenLine.includes("'globe'"),    'test_phase2: globe removed from PHASE5_FORBIDDEN');
+  assert(!t2ForbiddenLine.includes("'viz-3d'"),   'test_phase2: viz-3d removed from PHASE5_FORBIDDEN');
+  assert(t2ForbiddenLine.includes("'revenueRange'"), 'test_phase2: revenueRange KEPT in PHASE5_FORBIDDEN');
+  assert(t2ForbiddenLine.includes("'swapRange'"),    'test_phase2: swapRange KEPT in PHASE5_FORBIDDEN');
+  assert(t2ForbiddenLine.includes("'api/summary'"),  'test_phase2: api/summary KEPT in PHASE5_FORBIDDEN');
+
+  // test_phase3: viz-3d removed from PHASE5_FORBIDDEN; api/summary KEPT
+  const t3ForbiddenLine = (t3.match(/PHASE5_FORBIDDEN\s*=\s*\[([^\]]*)\]/) || ['',''])[1];
+  assert(!t3ForbiddenLine.includes("'viz-3d'"),   'test_phase3: viz-3d removed from PHASE5_FORBIDDEN');
+  assert(t3ForbiddenLine.includes("'api/summary'"), 'test_phase3: api/summary KEPT in PHASE5_FORBIDDEN');
+
+  // test_phase4: viz-3d assert line deleted; ANTHROPIC_API_KEY/api-summary/revenueRange/swapRange KEPT
+  assert(!t4.includes("'viz-3d', 'viz-3d absent"),  'test_phase4: viz-3d assert line deleted');
+  assert(t4.includes('ANTHROPIC_API_KEY'),           'test_phase4: ANTHROPIC_API_KEY assert KEPT');
+  assert(t4.includes("'api/summary'"),               'test_phase4: api/summary assert KEPT');
+  assert(t4.includes("'revenueRange'"),              'test_phase4: revenueRange assert KEPT');
+  assert(t4.includes("'swapRange'"),                 'test_phase4: swapRange assert KEPT');
+}
+
 // ─── Summary ─────────────────────────────────────────────────────────────────
 
 console.log(`\n${'─'.repeat(50)}`);

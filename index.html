@@ -1660,6 +1660,9 @@ const viz3d = (() => {
   // Initialize globe.gl instance on first show (lazy — avoids WebGL alloc on 2D-only path)
   function _ensureGlobe() {
     if (_globe) return;
+    // ponytail: globe.gl CDN slow/blocked → Globe global never defined; bail so View:3D no-ops
+    // instead of throwing (never dead-end). Ceiling: no retry; upgrade = re-probe on later toggle.
+    if (typeof Globe !== 'function') return;
     // ponytail: globe.gl renders all cells as hex-bin columns; O(cells) for pointsData update.
     // Ceiling: large grids (>5000 cells) may lag on low-end GPUs.
     // Upgrade: subsample cells by demand threshold before passing to pointsData.
@@ -1677,8 +1680,9 @@ const viz3d = (() => {
   function _demandToAlt(d) { return Math.max(0, Math.min(1, d)) * 0.06 + 0.002; }
 
   function show(cells, sites, picks, centroid) {
-    if (!isAvailable()) return;
+    if (!isAvailable()) return false;
     _ensureGlobe();
+    if (!_globe) return false; // globe.gl unavailable (CDN blocked) — caller stays in 2D
 
     // Demand columns from cells — visual demand surface (NOT a new metric)
     const colData = (cells || []).map(c => ({
@@ -1725,6 +1729,7 @@ const viz3d = (() => {
     if (globeAttr) globeAttr.style.display = 'block';
     if (globeWeather) globeWeather.style.display = 'block';
     _active = true;
+    return true;
   }
 
   function hide() {
@@ -1816,7 +1821,7 @@ const uiControls = (() => {
           ? (phase3State.scenarioView === 'obvious' ? scenario.obvious.picks : scenario.optimized.picks)
           : [];
         const centroid = phase3State.lastCentroid || _lastCentroid || [36.817, -1.286];
-        viz3d.show(phase3State.lastCells, phase3State.lastSites, picks, centroid);
+        if (!viz3d.show(phase3State.lastCells, phase3State.lastSites, picks, centroid)) return; // globe unavailable — stay 2D
         phase3State.viewMode = '3d';
         viewToggle.textContent = 'View: 3D';
       } else {
