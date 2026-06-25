@@ -1,0 +1,29 @@
+# PM translations — SpiroPulse
+
+Plain-English, one line each. What the tech does, no jargon dump.
+
+## What the product is
+- You set a money budget; it tells you where to build new battery-swap stations in an African city to serve the most demand per dollar, and proves it beats the obvious plan, in under a minute, no login, no key.
+
+## The pipeline (what happens when you pick a city)
+1. **Pick a city** — preset (Nairobi default) or search. Presets carry their own map box so the default load is instant.
+2. **Pull real data** — fetch demand-driver places (markets, transit, fuel, hospitals…) and current weather from public sources. If a source is slow/down, fall back to bundled sample data, clearly labeled.
+3. **Build a demand map** — split the city into a grid; each cell scores higher near lots of demand-driver places (and busy roads); weather nudges it slightly.
+4. **Measure coverage + gaps** — load existing stations (sample or your CSV); see what share of demand is already within range, and which busy areas are under-served.
+5. **Optimize** — for your budget, greedily pick the new sites that add the most newly-served demand per dollar, spaced out so they don't overlap.
+6. **Economics** — per site: estimated swaps/day, revenue/day, payback months — always shown as a range, because they're assumptions, not real books.
+7. **See it** — a 2D work map + a scorecard (the headline: extra swap availability gained per $1,000). Optional 3D globe for presentation.
+8. **Optional AI summary** — a one-paragraph plain-English readout; works without an AI key via rule-based text.
+
+## The key number (North Star)
+- "Swap availability gained per $1,000." Anchored to a city-wide daily swap volume assumption so it's a real number, and deduped so overlapping stations don't double-count.
+
+## Dependencies (what each piece is for)
+- **MapLibre GL JS** — draws the interactive 2D map and the 3D globe, no key.
+- **OpenFreeMap** — the free background map tiles.
+- **Overpass (OpenStreetMap)** — fetches the real places and roads that signal demand.
+- **Open-Meteo** — current weather, a small demand nudge.
+- **Nominatim (OpenStreetMap)** — turns a typed city name into map coordinates (presets skip it).
+- **Turf.js** — the geometry math (distances, areas, clipping roads to grid cells).
+- **globe.gl / three-globe** — the optional cinematic 3D globe view.
+- **Vercel proxy + Anthropic Claude** — optional AI summary; the AI key stays on the server, never in the browser.

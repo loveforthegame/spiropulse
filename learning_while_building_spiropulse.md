@@ -1,0 +1,17 @@
+# Learning while building SpiroPulse
+
+One plain-language line per change, decision, or thing Abhinav points out. What it is, then why it mattered.
+
+## 2026-06-25 — Spec realignment
+- We keep the plan in two files: `dump.md` holds all the detail, `ROADMAP.md` breaks it into phases with a go/no-go gate. The build tool reads both and writes its own per-phase to-do list. Why: detail and phase-plan have different jobs, so splitting them keeps each clean.
+- We chose not to add a third folder of per-phase docs. Why: the build tool doesn't read them automatically, so they'd be a third copy to keep in sync by hand — extra work, easy to let drift.
+- We deleted the 5 old planning docs (still named "CapaCity"). Why: they were written before the spec was updated and now disagreed with it, so the build tool could have picked up the wrong, outdated instructions.
+- We answered all 5 open questions inside the spec instead of leaving them for later. Why: leaving them open means guessing in the middle of the build, which is where mistakes creep in.
+- The headline number is now tied to a real city-wide daily swap figure (a new setting, default 5000 swaps/day). Why: without it, the "availability gained" number was just an abstract 0-to-1 score that meant nothing to a reader.
+- That real-swaps figure has to feed the headline number, not just the individual station cards. Why: otherwise the main "availability per $1,000" stays an abstract score and the whole point is lost. The behind-the-scenes ranking can stay abstract; only the number we show the user gets converted to real swaps.
+- That city-wide daily swap figure is the most uncertain input (it could plausibly be 20x off), so it's included in the ±20% "these are estimates" range. Why: leaving the biggest unknown out of the range would make the numbers look more certain than they are.
+- When two stations sit close together their service areas overlap, so adding up each station's swaps double-counts demand. The plan's total is counted once across the whole map instead, and capped so it can never exceed the city's total daily swaps. Why: a plan total bigger than the whole city's swaps would obviously be wrong.
+- Map bounding boxes are stored in one fixed corner-order, then flipped to whatever order each data service expects. Why: the different data sources disagree on coordinate order, and getting it wrong silently pulls data for the wrong area — so we wrote down the right order for each one.
+- "Road density" (how busy the roads in an area are) stays in version 1, even though it needs a second, heavier data fetch. Why: it's a useful demand signal, and it reuses the same fallback-to-sample-data safety net, so the cost is low.
+- The claim "our smart plan beats the obvious plan by 15%" is a target to check on Nairobi during the build, not a fact we assert up front. Why: if Nairobi can't actually hit 15%, we'd rather adjust the target or the method than ship a false claim.
+- "Buildability" (marking places you can't build) is, in version 1, just zones the user paints by hand. Why: there's no public data source for where the power grid can support a station, so hand-painting is the honest version-1 option.
