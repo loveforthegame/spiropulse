@@ -79,3 +79,29 @@ note: all 8 hard rules PASS with cited evidence; dedup (northStar single portfol
 ## 2026-06-25 15:58 — product-qa · feature: phase-3-optimizer-and-economics
 status: QA PASS — SHIP, no blocking bugs
 note: 10/10 ROADMAP ACs PASS, 9 hard rules PASS (HR-7 attribution PARTIAL — runtime-injected by MapLibre, not static, non-blocking). 355 assertions 0 failures (141/97/117). Nairobi 1.37× ≥ 1.15. Dedup + swap cap + ±20% 3-input band verified. 3 non-blocking: (1) payback range displays worst-to-best "12.2–3.6 mo" (suggest pbHigh–pbLow), (2) no-go visual is 14px dot not 500m circle [ponytail], (3) phase3-panel no max-height overlaps provenance on <560px map. Plus HR-7 suggestion: hard-code © OpenFreeMap/OpenMapTiles/OSM string as static div alongside #weather-credit.
+
+## 2026-06-25 16:02 — RUN START · feature: phase-4-work-map-and-aha-compare
+request: implement phase 4: work-map-and-aha-compare
+branch: ship/20260625-160245-implement-phase-4-work-ma
+base: 2bcdc10ccde6af771f85d511f5cdda575fca4e28
+
+## 2026-06-25 16:06 — planner · feature: phase-4-work-map-and-aha-compare
+status: spec written
+note: no OPEN QUESTIONS; pure presentation layer over Phase 3 outputs, no new model logic/fetch/dep. Only new map layer = coverage radii (turf.circle). Aha ratio + spacing/overlap delta DISPLAYED not recomputed (forbidden to hardcode). Scorecard total/North Star uses economics.northStar dedup, never sum-of-sites. Folds 3 carry-forward items (true 500m no-go circle, phase3-panel max-height/overflow, static attribution div). Surgical scope-guard token removal in test_phase1/2/3, new test_phase4.js.
+
+## 2026-06-25 16:16 — coder · feature: phase-4-work-map-and-aha-compare
+status: implemented
+files: index.html (extended: coverage radii layer, ranked cards, scorecard panel, manual-drop pin, scenario toggle, aha explain, true 500m no-go circles, phase3-panel max-height/overflow, static #map-attribution div), test_phase4.js (new, 53 assertions), test_phase1/2/3.js (surgical forward-scope-guard token removals). Committed as 2ee0dc2.
+note: riskiest = renderCoverageRadiiLayer uses beforeId:'stations' — may throw if stations layer not yet added on first load (tester verify timing). Scenario toggle must leave lastResult.scenario.optimized.picks unchanged after Optimized->Obvious->Optimized. North Star/scorecard total uses economics.northStar dedup, never sum-of-sites. Coder self-reported 403 assertions 0 failures but tester re-runs.
+
+## 2026-06-25 16:21 — tester · feature: phase-4-work-map-and-aha-compare
+status: tests passed
+note: 420 assertions, 0 failures (test_phase1 140 + phase2 96 + phase3 114 + phase4 70). +17 new assertions (sections 13-16) pin flagged risks: scenario-toggle deep-copy non-mutation (catches accidental push into source picks), scorecard northStar dedup <= sum-of-independent + HR-5 cap, aha gate literal optimizedCoverageGain>=obviousCoverageGain*1.15 + live (differs at 2-site vs 500k budget, not hardcoded const), economics ±20% correlated band low=mid*0.8^3 + coverage-radii turf.circle present.
+
+## 2026-06-25 16:25 — reviewer · feature: phase-4-work-map-and-aha-compare
+status: VERDICT: SHIP
+note: all 7 hard rules PASS with cited evidence; 6 ROADMAP ACs met in code; 420 assertions 0 failures (re-run). No key/api/summary/Phase 5-6 artifacts. North Star/scorecard deduped via economics.northStar->portfolioCoverageGain + cityDailySwaps cap. Aha ratio live (1.0 at 1-site, 1.37 at 500k). Attribution all 4 strings static. Scope guards still block globe/viz-3d/api-summary/ANTHROPIC_API_KEY. Non-blocking: test_phase1.js FORBIDDEN is pre-existing inert dead code (left untouched per mention-don't-delete); blended payback uses coverage-delta demand-share proxy (ponytail, deduped).
+
+## 2026-06-25 16:31 — product-qa · feature: phase-4-work-map-and-aha-compare
+status: QA PASS — SHIP, no blocking bugs
+note: 420 assertions 0 failures (140/96/114/70 observed). All 6 ROADMAP ACs PASS, all 7 hard rules PASS, all 3 carry-forwards PASS (true 500m turf.circle no-go, phase3-panel max-height/overflow, static #map-attribution div line 139). Aha ratio live (>=1.15, varies by budget). Scorecard/North Star deduped (co-located picks = same availabilityGained, total <= cityDailySwaps). One cosmetic non-blocking: test_phase1.js dead FORBIDDEN array still lists 'scorecard' but never iterated, zero test impact.

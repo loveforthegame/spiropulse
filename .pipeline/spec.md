@@ -1,131 +1,179 @@
-# Spec — Phase 3: optimizer-and-economics
+# spec.md — Phase 4: work-map-and-aha-compare
 
-RESOLVED (user, 2026-06-25) — the three open questions are answered; no OPEN QUESTION remains, pipeline proceeds:
-1. **Candidates = top 40 cells by `gap`**, then greedy-selected with ~1km min spacing. Fixed cutoff N=40.
-2. **Buildability toggle SHIPS in Phase 3** with a **500m** exclusion radius: a painted no-go zone is a clicked point + 500m radius; any candidate within it is dropped. It is in scope this phase.
-3. **No OSM snapping in v1.** Candidate location = high-gap cell centroid `[centerLng, centerLat]`. Snapping is a documented `ponytail:` upgrade (snap to nearest fuel/supermarket POI within cell).
+No OPEN QUESTIONS. Phase 4 is a pure UI/presentation layer over Phase 3 outputs that already exist in `index.html`. Every number, formula, and field below is transcribed verbatim from `ROADMAP.md` (Phase 4, lines 79–91) and `dump.md` (P3 section, F-H1/F-G1/F-G2/F-H3, lines 104–111; North Star §3 line 131). Nothing new is invented.
 
----
-
-## Context (do not re-derive)
-
-- Single-file app: `C:\Users\ue\Desktop\abhinav pending projects\SpiroPulse\index.html`. Phases 1+2 already implemented there (verified). Phase 3 EXTENDS this same file. No new HTML file, no build step, CDN libs only.
-- Source of truth: `dump.md` §2 P2 (F-A2, F-A3, F-E1–E4, F-F1, F-F2, F-A5) + §3 North Star + ROADMAP.md Phase 3 (lines 59–75). All defaults below are transcribed from those — do not re-decide them.
-- Existing modules in `index.html`: `presets`, `demandModel` (line 245), `coverageModel` (line 369), `dataLayer`, `provenance`, map helpers, `uiControls` (line 820), self-check block (line 998).
-- Reuse, do not duplicate: `demandModel.buildGrid`, `demandModel.computeDemand`, `coverageModel.computeCoverage` (line 376), `coverageModel.R` (1500m), `coverageModel.sigmoid`, `turf.distance`. Cells already carry `demand`, `gap`, `nearestSiteDist`, `covered`, `centerLng`, `centerLat`, `polygon`.
-
-## OUT of scope (do NOT build — later phases)
-
-- 3D globe (Phase 5). AI summary / `api/summary.js` (Phase 6). Full 2D work map, ranked site cards, scorecard panel, manual-drop pin, obvious-vs-optimized visual toggle UI (Phase 4 — F-H1, F-G1, F-G2, F-H3). Phase 3 adds ONLY: optimizer model, economics model, budget slider + assumption levers + optional buildability toggle in `ui-controls`, and recommended-site markers on the map. Scorecard rendering and ranked cards are Phase 4; Phase 3 computes the numbers (scenario compare result, North Star) so Phase 4 can render them, but Phase 3's only required UI surface is: the controls + recommended-site markers.
+This is a **forward extension** of the single-file `index.html`. The build journal (last entry 2026-06-25 16:02) confirms Phase 3 shipped: `optimizer`, `economics`, `phase3State`, `runPhase3`, scenarioCompare, deduped North Star, ±20% bands, recommended/no-go layers, Phase 3 panel — all present and green (355 assertions). Phase 4 **consumes** these and **adds no new model logic** (ROADMAP line 82).
 
 ---
 
-## Hard rules this phase ACTIVATES (reviewer will pass/fail each)
+## Hard rules that apply here (from project CLAUDE.md — reviewer checks each pass/fail)
 
-Quote, do not paraphrase, from `CLAUDE.md` (project):
+These are presentation rules in Phase 4. Do not weaken any existing guarantee.
 
-1. "**Economics are ranges, never fabricated points.** Every economic output is shown as a ±20% band on revenue/swap, captureFactor, AND cityDailySwaps, under the permanent 'assumptions — edit me' banner. No single number presented as truth." — The banner must name `cityDailySwaps` as the dominant uncertainty (dump F-F2: "20× span").
-2. "**Swap accounting is deduped.** The scorecard total / North Star are computed from the portfolio's coverage delta (each cell counted once via nearest site), never by summing per-site swaps. Plan total swaps never exceed `cityDailySwaps`."
-3. "**No invented numbers.** No state, field, default, or requirement beyond what `dump.md` states." (Hence the OPEN QUESTIONs above.)
-4. Still hold from Phases 1+2: keyless core, key never on client, never dead-end (models run on cached data — no new fetch), attribution stays visible.
-5. "Models are pure functions over cached data. Budget/lever changes re-run on cached data, no refetch." (ROADMAP AC: re-run in ~1s.)
-6. "Mark intentional simplifications with a `ponytail:` comment; name the ceiling and upgrade path."
-
----
-
-## Assumption defaults (transcribe EXACTLY — dump F-A3 / ROADMAP line 65)
-
-These become the editable levers, each labeled "assumption", with a resettable visible default:
-
-| Lever | Default | Range / notes |
-|---|---|---|
-| Budget (slider) | start at a value in range | ~$50k–$2M (dump F-A2) |
-| station capex | $30,000 | |
-| batteries/station | 20 | |
-| battery capex | $600 | per battery |
-| revenue/swap | $1.50 | one of the 3 ±20% band inputs |
-| captureFactor | 0.6 | one of the 3 ±20% band inputs |
-| cityDailySwaps | 5000 | range ~1000–20000; DOMINANT uncertainty; one of the 3 ±20% band inputs |
-| service radius R | 1500 m (1.5km) | already `coverageModel.R` |
-| demand decay λ | 600 m | already `demandModel.LAMBDA` |
-| roadDensity α | 0.2 | already `demandModel.ALPHA` |
-
-siteCapex per site = `station capex + batteries/station × battery capex` = `30000 + 20×600 = 42000` by default. (dump: siteCost used by F-E2 availabilityPerDollar and F-F1 payback.)
-
-NOTE: λ, R, α currently live as module-internal constants (`demandModel.LAMBDA`, `demandModel.ALPHA`, `coverageModel.R`). To make them editable levers that re-run on cached data, the coder must thread them as parameters into `computeDemand`/`computeCoverage` (currently hardcoded). Keep the existing constant as the default value. Surgical change: add optional params defaulting to the current constants so Phase 1/2 callers and tests still pass. Do NOT refactor unrelated code.
+- **HR-1 Keyless core.** No new fetch, no new dependency, no key. Phase 4 reads cached state only.
+- **HR-2 Key never on client.** No `ANTHROPIC_API_KEY`, no `api/summary` reference — that is Phase 6. (The forward-scope guards currently block these strings; keep them blocked.)
+- **HR-3 Never dead-end.** Scorecard / ranked cards must render a graceful empty state when `picks.length === 0` (budget too small) — never blank, never throw. Reuse the existing pattern at `index.html:1083` ("Budget too small for one site").
+- **HR-4 Economics are ranges, never points.** Every economic figure on the cards and scorecard is a band. Payback **range**, North Star **range**, swaps/revenue **range** — all derived from the existing `economics.withRange` (±20% on revenue/swap, captureFactor, AND cityDailySwaps) and the existing North Star ±20% display logic at `index.html:1094-1096`. Do NOT introduce a single-point economic number anywhere.
+- **HR-5 Swap accounting is deduped.** The scorecard's availability-per-$1k (North Star) and total swaps come from the **portfolio** coverage delta via `economics.northStar` (which calls `optimizer.portfolioCoverageGain`, each cell counted once via nearest site, capped at `cityDailySwaps`). **Never** sum per-site swaps for any scorecard/North Star total. Per-site card swaps stay standalone (dump F-F1: "sites may overlap"); the scorecard total is the deduped portfolio number.
+- **HR-6 No invented numbers.** No state/field/default beyond what Phase 3 already holds and what dump/ROADMAP state below.
+- **HR-7 Attribution ships.** Add a static attribution `<div>` (carry-forward item 3 below) so it is unconditionally present in static HTML.
 
 ---
 
-## Files to modify
+## What Phase 4 must deliver (ROADMAP acceptance criteria, lines 84–90)
 
-### `index.html` — add two pure-function modules + UI + map markers
+1. **2D work map (default view)** shows demand heat + existing sites + coverage radii + recommended sites **together** (line 85). Today: demand/gap layers, stations, recommended markers, no-go all exist. **Missing: coverage radii.** This is the one new map layer.
+2. **Ranked site cards** (line 86): per recommended pick show rank, location label, payback range, incremental coverage, plain-English rationale.
+3. **Scorecard** (line 87): coverage now→after, capital deployed, # stations, blended payback range, availability per $1k (North Star) — anchored to cityDailySwaps, deduped at portfolio level.
+4. **Manual drop** (line 88): dropping a custom candidate pin shows its economics and coverage contribution.
+5. **Obvious-vs-optimized toggle** (line 89): toggling shows optimized winning on the scorecard, same budget, <60s, no login/key.
+6. **Aha gate** (line 90): on Nairobi at default budget, `optimizedCoverageGain ≥ obviousCoverageGain · 1.15`; surface the spacing/overlap delta so the win is explainable. (Already validated live in self-check #9 at 1.372; Phase 4 must **surface** the delta in the UI, not just compute it.)
 
-#### Module `optimizer` (new IIFE, place after `coverageModel`)
+---
 
-Pure functions over cached cells. No DOM, no fetch.
+## Files
 
-- `generateCandidates(cells, opts)` → array of `{ lng, lat, cellRef }`. RESOLVED: take **top 40** cells by `gap` (after a current coverage pass), candidate location = cell centroid `[centerLng, centerLat]`. `ponytail:` no OSM snapping in v1; upgrade = snap to nearest fuel/supermarket POI within cell.
-- `marginalValue(cells, candidate, sites, R)` → `{ marginalAvailability, deltaCoverage }`. Per dump F-E2: `marginalAvailability = Σ_cells(demand · Δcoverage if this candidate built)`. Δcoverage for a cell = becomes-covered (was nearest > R, now <= R given the candidate). Use existing distance math.
-- `availabilityPerDollar = marginalAvailability / siteCost`.
-- `greedySelect(cells, candidates, sites, budget, siteCost, minSpacingM, R)` → `{ picks, totalCost }`. dump F-E3 / ROADMAP line 68: loop — compute marginalValue for every remaining candidate against the current (existing + already-picked) site set, pick highest availability/$, enforce min spacing (default ~1000m, from dump F-E3; reject candidate within minSpacing of any existing/picked site = non-max suppression), subtract `siteCost` from remaining budget, recompute marginal value for the rest, repeat until next pick would exceed budget or no candidate left. Guarantees: `totalCost ≤ budget`; no two picks within minSpacing.
-- `scenarioCompare(cells, candidates, sites, budget, siteCost, minSpacingM, R)` → `{ optimized, obvious }` (dump F-E4 / ROADMAP line 69). `optimized` = greedySelect result. `obvious` = pick by raw demand density (rank candidates by their cell `demand`, ignore overlap), same budget/spacing-free or spacing per dump ("ignore overlap"), then compute the resulting portfolio coverage gain. Each result exposes `coverageGain` (Δ demand-weighted coverage %) and a spacing/overlap delta so Phase 4 can surface why optimized wins. VALIDATION TARGET (not an asserted fact — dump F-E4): on Nairobi at the default budget, `optimized.coverageGain ≥ obvious.coverageGain × 1.15`. This is what the self-check should exercise; if it can't clear, the coder flags it back (revisit margin or optimizer) rather than faking it.
+### MODIFY: `C:\Users\ue\Desktop\abhinav pending projects\SpiroPulse\index.html`
 
-Buildability (RESOLVED — IN SCOPE this phase, 500m radius): `generateCandidates` accepts a `noGoZones` list of `{ lng, lat, radiusM }` (clicked point + 500m default radius); any candidate within `radiusM` of a zone is excluded so excluded zones never appear in recommendations (ROADMAP line 73).
+Single file, no build step, CDN libs only. All work happens here. Sections referenced by current line numbers.
 
-#### Module `economics` (new IIFE, place after `optimizer`)
+### MODIFY: `C:\Users\ue\Desktop\abhinav pending projects\SpiroPulse\test_phase1.js`, `test_phase2.js`, `test_phase3.js`
 
-Pure functions. No DOM, no fetch. Transcribe formulas exactly from dump F-F1 / F-F2 / §3 and ROADMAP lines 70–72.
+Surgical forward-scope-guard updates only (see "Forward-scope guards" below). This follows the exact pattern the journal records for Phase 2 (removed `tessellat`) and Phase 3 (removed `captureFactor`/`cityDailySwaps`).
 
-- `demandShare(cells, site, R, sumAllDemand)` = `Σ demand(cells within R of site) / Σ demand(all cells)`.
-- Per-site (STANDALONE — sites may overlap; dump F-F1):
-  - `swapsPerDay = captureFactor · demandShare · cityDailySwaps`
-  - `revenuePerDay = swapsPerDay · revenuePerSwap`
-  - `paybackMonths = siteCapex / (revenuePerDay · 30)`
-- `withRange(fn)` / ±20% bands (dump F-F2, hard rule 1): every economic output is a RANGE built by varying the THREE inputs `revenuePerSwap`, `captureFactor`, `cityDailySwaps` each by ±20%, propagated to `swapsPerDay`, `revenuePerDay`, `paybackMonths`. Return `{ low, mid, high }` for each. No economic output may be produced without `cityDailySwaps` in the band. Concretely: compute low = all three at ×0.8, high = all three at ×1.2 (or vary independently and take min/max — coder's call, but the band MUST include all three inputs). Mid = defaults.
-- North Star (DEDUPED — dump §3 / F-G2 / ROADMAP line 71): `availabilityGained(swaps/day) = ΔdemandWeightedCoverage · cityDailySwaps`, where ΔdemandWeightedCoverage is computed from the PORTFOLIO's coverage delta — re-run `coverageModel.computeCoverage(cells, existingSites + picks)` minus baseline coverage, each cell counted once via its nearest site. NOT a sum of per-site swaps. `northStar = availabilityGained / (capitalDeployed / 1000)` → swaps/day per $1k.
-- `ponytail:` plan total swaps capped so they never exceed `cityDailySwaps` (overlap ceiling; upgrade = per-cell marginal attribution) — dump F-G2 verbatim ceiling.
+### CREATE: `C:\Users\ue\Desktop\abhinav pending projects\SpiroPulse\test_phase4.js`
 
-#### `ui-controls` additions (in existing `uiControls` IIFE + toolbar HTML)
+Node test file in the established style of `test_phase3.js` (plain `assert`, no framework, no fixtures). Plus the in-page `?selftest=1` block gets new Phase 4 checks.
 
-- Budget slider (~$50k–$2M) + a numeric readout.
-- Assumption levers: number inputs for each lever in the table above, each visibly labeled "assumption", with a "reset defaults" affordance. Changing any lever (or the slider) re-runs the optimizer + economics on CACHED cells (no refetch) and updates outputs in ~1s (ROADMAP line 74).
-- Permanent banner "assumptions — edit me" naming `cityDailySwaps` as the dominant uncertainty (hard rule 1). Must be visible whenever economics are shown.
-- Buildability toggle (IN SCOPE): when ON, user clicks the map to paint no-go zones (500m radius each); candidates inside any zone are excluded.
-- These reuse the cached `_lastResult` / `_lastBbox` already held in `uiControls` (line 831) and the `phase2State.currentSites`. Add Phase 3 state (e.g. `phase3State`) for levers + last optimizer result; do not mutate Phase 2 state shape.
+---
 
-#### Map: recommended-site markers ONLY (no other new surface — ROADMAP line 62)
+## Detailed work
 
-- New layer (e.g. `recommended`) rendering `picks` as distinct markers (different color from existing `stations` blue, line 766). Follow the existing `renderStationsLayer` pattern (line 745). Insert/update via `getSource().setData` like the other layers.
+### 1. Coverage radii layer (the one missing map element — ROADMAP line 85)
+
+Render a circle of radius `R` (current `phase3State.levers.R`, default 1500m) around each **existing** site, as a translucent fill below the station dots. Use `turf.circle([lng,lat], R, {units:'meters'})` to build true-radius polygons (Turf is already loaded at `index.html:9`).
+
+- New function `renderCoverageRadiiLayer(sites, radiusM)` following the `renderRecommendedLayer` pattern (`index.html:1206`). Source id `coverage-radii`, fill layer inserted **below** `stations` and `recommended` (use the beforeId arg like the demand layer does at `index.html:1147`).
+- Paint: faint blue fill (e.g. `rgba(37,99,235,0.10)`) with a thin stroke, so heat and dots remain readable. Match the existing blue (`#2563eb`) used for stations.
+- Call it from `runPhase3` (or a new `runPhase4` it invokes) using `phase3State.levers.R`. Re-render on R lever change (R change already triggers `runPhase3` at `index.html:1482-1487`).
+- ponytail: per-site individual circles, not a unioned coverage polygon; name the upgrade path (turf.union) in the comment.
+
+### 2. Ranked site cards (F-G1 / ROADMAP line 86)
+
+dump F-G1 verbatim fields: **rank, location label, payback range, incremental coverage, plain-English rationale**. Example rationale string from dump line 107: `"3 markets + 1 bus hub within 800m; nearest existing site 2.1km away"`.
+
+For each pick in `phase3State.lastResult.scenario.optimized.picks` (in pick order = rank order, since greedySelect appends best-first):
+
+- **rank**: 1-based index.
+- **location label**: there is no street geocode available keyless without extra Nominatim calls (HR-1: no new fetch). Use the cell centroid coordinates formatted, e.g. `"-1.283, 36.817"`. ponytail: coordinate label, not reverse-geocoded name; upgrade path = reverse-geocode via Nominatim (rate-limited) if a label service is added. This is a presentation choice consistent with "no new fetch", not an invented requirement.
+- **payback range**: from `economics.withRange(ds, captureFactor, cityDailySwaps, revenuePerSwap, siteCapex).paybackMonths`, where `ds = economics.demandShare(cells, pick, R, sumAll)`. Display worst→best, i.e. `paybackMonths.low`–`paybackMonths.high` rendered as `high.toFixed(1)`–`low.toFixed(1)` mo (longer payback first), matching the existing convention at `index.html:1107` (`${pbHigh}–${pbLow} mo`). Guard `Infinity` → `—` exactly like `formatDollar` at `index.html:1026`.
+- **incremental coverage**: the per-pick marginal coverage. Compute via `optimizer.marginalValue(cells, pick, sitesBeforeThisPick, R).deltaCoverage` evaluated against existing sites + all earlier picks (so it reflects DEDUPED incremental contribution, not standalone). Express as `deltaCoverage` cells or as a % of total cells. ponytail acceptable: simplest correct expression is "+N cells covered" or recompute portfolio delta per prefix; pick the cheaper one and comment the ceiling.
+- **rationale**: build a plain-English string from the cell's nearby POIs. Count POI types within a fixed radius (dump example uses 800m) of the pick centroid using the cached `pois` already in scope in `runPhase3` (`index.html:1041`), and report nearest existing-site distance (already computable from `sites` via `optimizer.haversineM` / `turf.distance`). Format like the dump example: `"{n} markets + {m} bus hubs within 800m; nearest existing site {d}km away"`. Use real counts from cached POIs — do not fabricate. If no existing sites, say "no existing site nearby".
+
+Render cards inside the Phase 3 panel column (or a new `#ranked-cards` container inside `#phase3-panel`). Each card: rank badge + label + the three figures + rationale line. Keep DOM lightweight (innerHTML build like `updatePhase3Panel` at `index.html:1101`).
+
+### 3. Scorecard (F-G2 / ROADMAP line 87)
+
+dump F-G2 verbatim fields: **coverage now→after, capital deployed, # stations, blended payback range, availability per $1k (North Star)**.
+
+- **coverage now→after**: "now" = coverage % with existing sites only; "after" = coverage % with existing + optimized picks. Both already computable: run `coverageModel.computeCoverage(cells, sites, R)` for now and `(sites + picks)` for after — `optimizer.portfolioCoverageGain` already does exactly this delta (`index.html:645`). Display `"{now}% → {after}%"`.
+- **capital deployed**: `phase3State.lastResult.totalCost` (already `formatDollar`-formatted).
+- **# stations**: `picks.length`.
+- **blended payback range**: a single payback band for the whole portfolio. Compute portfolio demandShare as the deduped fraction the portfolio covers (use `portfolioCoverageGain`-style delta) and feed `economics.withRange` once with that aggregate share, OR blend per-site bands weighted by share — choose the simpler that stays DEDUPED (do NOT sum per-site swaps; HR-5). ponytail-comment the chosen blending and its ceiling. Display as a range (low–high mo), Infinity-guarded.
+- **availability per $1k (North Star)**: `phase3State.lastResult.northStarVal`, shown as the ±20% band already computed at `index.html:1094-1096` (`nsLow`–`nsHigh`). This MUST be the deduped portfolio number from `economics.northStar` (HR-5). Label "availability per $1k (swaps/day per $1k)".
+
+Render in a `#scorecard-panel` container. Reuse the econ-row layout style.
+
+### 4. Manual drop (F-H3 / ROADMAP line 88)
+
+A toggle/mode where clicking the map drops a **custom candidate pin** and shows its economics + coverage contribution.
+
+- New `phase3State` field is NOT needed beyond a mode flag; add a `manualDropOn` boolean to `phase3State` (consistent with existing `buildabilityOn`). This is a UI mode flag, not an invented model field.
+- Add a toolbar/panel button `#manual-drop-toggle` (mirror the `#buildability-toggle` button + active-class pattern at `index.html:1505-1513`).
+- On map click when `manualDropOn` (guard against `buildabilityOn` so the two click modes don't collide — only one active at a time): take `e.lngLat`, build a candidate `{lng, lat, cellRef: <nearest cell>}`. Nearest cell: find the cell in `phase3State.lastCells` whose centroid is closest (reuse `turf.distance`).
+- Show that pin's economics: `ds = economics.demandShare(cells, pin, R, sumAll)`; `band = economics.withRange(ds, captureFactor, cityDailySwaps, revenuePerSwap, siteCapex)`; coverage contribution = `optimizer.marginalValue(cells, pin, sites+picks, R)` (incremental over current portfolio). Render in a small popup (MapLibre `Popup`) or a dedicated `#manual-drop` panel block. Use ranges (HR-4), Infinity-guarded.
+- Render the dropped pin as a distinct marker (new layer `manual-drop`, e.g. amber `#f59e0b`) following `renderRecommendedLayer`.
+- ponytail: manual pin is evaluated standalone against the current portfolio; it does not re-run the greedy optimizer. Name that ceiling.
+
+### 5. Obvious-vs-optimized toggle on the scorecard (ROADMAP line 89 + aha gate line 90)
+
+`optimizer.scenarioCompare` already returns both `optimized` and `obvious` with `{picks, totalCost, coverageGain}` (`index.html:678`). Phase 4 surfaces the comparison:
+
+- Add a toggle button `#scenario-toggle` (Optimized | Obvious). Default = Optimized.
+- When toggled, re-render the scorecard + recommended markers + ranked cards from the selected scenario's picks (`phase3State.lastResult.scenario.optimized` vs `.obvious`). No recompute/refetch — both scenarios are already in `lastResult.scenario`.
+- **Surface the win explicitly (line 90):** show both coverage gains side by side and the ratio, e.g. `"Optimized +{X}% vs Obvious +{Y}% coverage — optimized wins by {ratio}×"`, plus the **spacing/overlap delta**: obvious ignores spacing/overlap (it just takes top-demand cells), optimized enforces ~1km spacing and marginal (non-overlapping) gain. State that in one explanatory line (e.g. "Obvious clusters in the CBD and overlaps; optimized spaces sites ~1km apart for non-overlapping coverage."). This makes the aha **explainable**, which line 90 requires.
+- The aha gate value (`optimizedCoverageGain ≥ obviousCoverageGain · 1.15`) is already validated in self-check #9 (live-computed, 1.372 on Nairobi default). Phase 4 must DISPLAY the ratio; it must not hardcode it.
+
+### 6. Carry-forward non-blocking items (fold in — same UI surface)
+
+**6a. No-go zone true 500m circle.** Replace the 14px pixel-dot rendering in `renderNoGoLayer` (`index.html:1237-1263`) with a `turf.circle([z.lng,z.lat], z.radiusM, {units:'meters'})` polygon fill layer (`z.radiusM` is 500, set at `index.html:1518`). Keep the existing haversine exclusion math in `generateCandidates` untouched (`index.html:556-562`) — only the visual changes. Update the existing ponytail comment at `index.html:1234-1236` to note the upgrade is now done (true circle), or move the ponytail to whatever approximation remains.
+
+**6b. `#phase3-panel` max-height + overflow.** The panel (`index.html:55-59`) has `min-width/max-width` but no `max-height` or `overflow`, and Phase 4 adds ranked cards + scorecard rows to the same left column — it will overlap `#provenance` (bottom-left, `index.html:29-34`) on short maps (<~560px). Add to the `#phase3-panel` rule: `max-height: calc(100vh - 120px); overflow-y: auto;` (or similar) so it scrolls instead of overlapping. ponytail acceptable. If scorecard/cards warrant a separate panel, give that panel the same max-height/overflow treatment.
+
+**6c. Static attribution div (HR-7).** Attribution is currently injected at runtime by MapLibre's `attributionControl: true` (`index.html:942`). dump §5 line 151 requires verbatim: **"Map © OpenFreeMap, © OpenMapTiles. Data © OpenStreetMap contributors. Weather by Open-Meteo."** Add a static `<div id="map-attribution">` alongside the existing `#weather-credit` (`index.html:109`) containing exactly: `Map © OpenFreeMap, © OpenMapTiles · Data © OpenStreetMap contributors`. Keep `#weather-credit` ("Weather by Open-Meteo") as-is so all four attributions are present in static HTML. Style it like `#weather-credit` (small, bottom, low-key, `pointer-events:none`). Do NOT remove `attributionControl` — keep both; the static div is the unconditionally-verifiable copy.
+
+---
+
+## Patterns to follow (name the source)
+
+- Map layer add/update: `renderRecommendedLayer` at `index.html:1206` (source-exists check → setData else addSource+addLayer).
+- Layer insert order (beforeId): demand layer at `index.html:1147`.
+- Panel innerHTML render: `updatePhase3Panel` at `index.html:1077`.
+- Empty/graceful state: `index.html:1083`.
+- Dollar/Infinity formatting: `formatDollar` / `formatDollarRange` at `index.html:1025-1033`.
+- Toggle button + active class + map-click mode: `#buildability-toggle` at `index.html:1505-1521`.
+- Re-run wiring on control change: lever handlers at `index.html:1460-1531` (all call `runPhase3` on cached data, no refetch).
+- Distance math: `turf.distance(turf.point([lng,lat]), ...,{units:'meters'})` (used throughout) or `optimizer.haversineM` (Node-self-contained).
 
 ---
 
 ## Edge cases the implementation must handle
 
-- Zero existing sites: baseline coverage = 0; optimizer still runs; North Star uses portfolio delta from 0.
-- Budget smaller than one siteCost: `picks = []`, `totalCost = 0`, North Star defined as 0 (avoid div-by-zero when `capitalDeployed = 0`).
-- `revenuePerDay = 0` (cell has no demand in radius) → `paybackMonths = Infinity`; display as "—" / "no payback" downstream, don't NaN.
-- Min-spacing rejects all candidates → loop terminates, partial portfolio under budget is valid.
-- Plan total swaps would exceed `cityDailySwaps` → cap at `cityDailySwaps` (ponytail ceiling above).
-- Lever set to non-numeric / out of range → clamp to the lever's range (dump §Security: "numeric inputs clamped"); never feed NaN into models.
-- Sample/fallback data still produces a valid (if synthetic) plan — never dead-end.
-- Changing λ / α / R re-runs demand AND coverage (they feed the surface), so a full recompute chain on lever change, all on cached POIs/roads/weather (no refetch).
+- **picks.length === 0** (budget < one site cost): scorecard shows coverage now→now (gain 0), 0 stations, $0 deployed, North Star `—`; ranked cards show the existing "Budget too small" message. No throw, no blank (HR-3).
+- **No existing sites** (`sites.length === 0`): coverage "now" = 0%; rationale says "no existing site nearby"; coverage-radii layer renders nothing (empty FeatureCollection). `portfolioCoverageGain` already handles zero-existing-sites (tester verified, journal 15:42).
+- **Infinity payback** (revenue/day = 0): display `—`, never `Infinity` or `NaN`.
+- **Obvious scenario empty** while optimized non-empty (or vice versa): ratio guard — if `obviousGain === 0`, show ratio as `Infinity`/`—`, don't divide by zero (self-check #9 already guards this at `index.html:1730`).
+- **Manual-drop while buildability ON**: only one map-click mode active at a time; turning one on turns the other off (or guard in each click handler). Pick one and be consistent.
+- **R lever changed**: coverage-radii circles must re-render at the new radius (R change already re-runs the pipeline).
+- **Scenario toggle**: switching to Obvious must not mutate `phase3State.lastResult` (read-only view); North Star/scorecard recompute from the selected scenario's picks but the stored optimized result stays intact.
+- **map.isStyleLoaded() false**: guard new layer renders the same way `runPhase3` does at `index.html:1067`.
 
-## Patterns to follow (name the file/section to copy from)
+---
 
-- Module shape: copy the IIFE style of `coverageModel` (`index.html` line 369) — pure functions, returns a small public API object, no DOM.
-- Map layer add/update: copy `renderStationsLayer` (line 745) and the `getSource ? setData : addSource+addLayer` idiom.
-- Lever clamping + numeric parse: follow `coverageModel.parseCSV` validation style (line 412).
-- Self-check: extend the existing `?selftest=1` block (line 998). Add checks for: greedySelect totalCost ≤ budget; no two picks within minSpacing; ±20% band includes all three inputs and low ≤ mid ≤ high; North Star uses portfolio coverage delta not sum-of-sites; Nairobi 1.15× validation target (dump F-E4). This is the ONE runnable check required by CLAUDE.md ("non-trivial logic leaves ONE runnable check"). Keep node-runnable like Phase 1/2 test files; bump the printed pass count.
+## Forward-scope guards to update (surgical — matches journal precedent)
 
-## Definition of done for Phase 3 (ROADMAP lines 64–74)
+Phase 4 legitimately introduces the strings these guards currently forbid. Remove ONLY the now-legitimate tokens, exactly as Phase 2/3 did:
 
-- Budget slider + all 9 listed levers editable, labeled, resettable defaults visible.
-- Candidates from top 40 high-gap cells, cell centroid (no snapping in v1).
-- marginalAvailability + availabilityPerDollar computed as in F-E2.
-- Greedy budget-constrained select: totalCost ≤ budget, min spacing enforced, recompute-after-each loop.
-- scenarioCompare returns optimized vs obvious; Nairobi default-budget 1.15× validation exercised.
-- Per-site economics (standalone) per F-F1.
-- North Star anchored + deduped per F-G2; plan total swaps ≤ cityDailySwaps.
-- Every economic output a ±20% band on revenue/swap + captureFactor + cityDailySwaps, under the permanent "assumptions — edit me" banner naming cityDailySwaps as dominant.
-- Buildability toggle excludes painted no-go zones (500m radius) — IN SCOPE.
-- Lever/slider changes re-run on cached data, no refetch, ~1s.
+- `test_phase1.js:268` PHASE4_INDICATORS — remove `'scorecard'` (now legitimate); keep `'api/summary'`, `'revenueRange'`, `'swapRange'` blocked (those are still Phase 5/6 or never-used names). Also the top-level `FORBIDDEN` list at `test_phase1.js:245` still contains `'scorecard'` (line 255) and `'globe'`/`'viz-3d'`/`'budget'` — `test_phase1.js` asserts Phase-1-era source, but it runs against the CURRENT shared `index.html`. Verify whether `test_phase1.js` reads `index.html`; if it does, remove `'scorecard'` and any other now-legitimate Phase 2/3/4 token from FORBIDDEN too (it should already have had Phase 2/3 tokens removed — confirm and fix only what now fails). Do not remove `'api/summary'`, `'ANTHROPIC_API_KEY'`, `'globe'`, `'viz-3d'` (Phase 5/6).
+- `test_phase2.js:379` PHASE4_FORBIDDEN `['scorecard','revenueRange','swapRange','globe','viz-3d','api/summary']` — remove `'scorecard'`; keep the rest (Phase 5/6).
+- `test_phase3.js:428` PHASE4_FORBIDDEN `['scorecard-panel','ranked-cards','manual-drop','viz-3d','api/summary']` — remove `'scorecard-panel'`, `'ranked-cards'`, `'manual-drop'` (all now legitimate Phase 4 ids); keep `'viz-3d'`, `'api/summary'` (Phase 5/6).
+- After Phase 4, the cross-phase guard for the NEXT phase boundary should block Phase 5/6 tokens (`globe`, `viz-3d`, `api/summary`, `ANTHROPIC_API_KEY`). Keep those blocked everywhere.
+
+All three existing suites must stay green after the surgical edits (journal shows 141/97/117 baseline; coder must re-run and report counts).
+
+---
+
+## test_phase4.js — what to pin (one runnable check per non-trivial behavior)
+
+Plain `assert`, no framework, in `test_phase3.js` style. Pin the load-bearing/risky logic:
+
+- **Deduped scorecard (HR-5):** two co-located picks produce the same scorecard availability/North Star as one (no double-count) — mirrors self-check #8 logic. The scorecard total swaps ≤ `cityDailySwaps`.
+- **Blended payback is a range, not a point, and Infinity-guarded** when revenue/day = 0.
+- **Ranked card incremental coverage is deduped/marginal** (a pick fully overlapping existing coverage shows ~0 incremental).
+- **Coverage now→after**: `after ≥ now`; equals `now` when picks empty.
+- **Scenario toggle data integrity**: switching to obvious then back to optimized leaves `phase3State.lastResult.scenario.optimized.picks` unchanged.
+- **Aha ratio surfaced**: on Nairobi sample at default budget, the displayed `optimizedGain / obviousGain ≥ 1.15` (live-computed, not hardcoded) — reuse self-check #9 inputs.
+- **Manual-drop pin economics**: a dropped pin returns finite swaps/revenue band and a finite (or `—`) payback; coverage contribution is `marginalValue` against current portfolio.
+- **No-go true circle**: `turf.circle(...,{units:'meters'})` of radius 500 produces a polygon whose vertices are ~500m from center (sanity: max vertex distance ≈ 500m ± tolerance).
+- **Static attribution present in source**: `index.html` contains the literal `© OpenFreeMap`, `© OpenMapTiles`, `© OpenStreetMap contributors`, and `Weather by Open-Meteo` strings (HR-7).
+
+Also extend the in-page `?selftest=1` block (`index.html:1571`) with 2–3 Phase 4 checks (dedup scorecard, range-not-point, aha ratio) and bump the final count log from `9` to the new total.
+
+---
+
+## Out of scope (do NOT build — later phases)
+
+- 3D globe / `viz-3d` / projection toggle → Phase 5.
+- AI summary / `ai-summary` / `api/summary.js` / `ANTHROPIC_API_KEY` → Phase 6.
+- Any new external fetch, dependency, reverse-geocode service, or model formula. Phase 4 reads cached Phase 3 state only.
+- Reverse-geocoded street names for ranked cards (coordinate labels only; ponytail upgrade path noted).
