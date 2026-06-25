@@ -1,63 +1,69 @@
-## QA Report — Phase 3: optimizer-and-economics
+## QA Report — Phase 4: work-map-and-aha-compare
 Date: 2026-06-25
-Criteria source: ROADMAP.md Phase 3 (lines 59–75), dump.md §2 P2 (F-A2, F-A3, F-E1–E4, F-F1, F-F2, F-A5) + §3 North Star, CLAUDE.md (project) hard rules, .pipeline/spec.md
-
-Evidence basis: static code analysis of index.html (1744 lines) + running node test_phase3.js (117 assertions, 0 failures), test_phase1.js (141 assertions, 0 failures), test_phase2.js (97 assertions, 0 failures). No live browser available — behavioral claims are from code read + node model execution.
-
----
-
-### Results
-
-| # | Criterion (verbatim or direct quote from source doc) | Status | Evidence |
-|---|---|---|---|
-| AC-1 | "Budget slider spans ~$50k–$2M; assumption levers (station capex $30k, batteries/station 20, battery capex $600, revenue/swap $1.50, captureFactor 0.6, cityDailySwaps 5000, service radius 1.5km, demand decay λ 600m, roadDensity α 0.2) editable, labeled 'assumption', with visible resettable defaults." | PASS | index.html lines 123–153: slider `min="50000" max="2000000"`. All 9 levers present as `<input type=number>` each with `<span>assumption</span>`. PHASE3_DEFAULTS object (lines 991–1002) matches spec exactly. Reset button (line 153) wired to restore all defaults (lines 1490–1502). test_phase3.js passes all 9 default-value checks. |
-| AC-2 | "Candidates generated from high-gap cells, optionally snapped to real OSM fuel/mall locations." (spec resolved: top 40 by gap, no OSM snapping in v1, ponytail required) | PASS | index.html lines 548–557: `generateCandidates` sorts cells by `gap` descending, slices top `CANDIDATE_TOP_N` (=40). `ponytail: no OSM snapping in v1; candidate = cell centroid` present at line 550. test_phase3.js "at most 40 candidates", "candidates ordered by gap descending" — both PASS. |
-| AC-3 | "Marginal value computed: marginalAvailability = Σ_cells(demand·Δcoverage if built); availabilityPerDollar = marginalAvailability / siteCost." | PASS | index.html lines 561–585: `marginalValue` iterates all cells, detects cells that become covered only by the candidate (were farther than R, now within R), sums `demand × deltaCoverage`. `apd = marginalAvailability / siteCost` computed inside `greedySelect` at line 611. |
-| AC-4 | "Greedy budget-constrained select picks highest availability/$, enforces ~1km min spacing (non-max suppression), subtracts cost, recomputes, repeats until budget exhausted; total cost ≤ budget; no two picks violate spacing." | PASS | index.html lines 598–641: recomputes `marginalValue` for all remaining candidates each iteration, picks `bestIdx`, enforces haversine < spacing against `[...sites, ...picks]`, prunes pool, subtracts cost. `if (remaining < siteCost) break` guarantees totalCost ≤ budget. test_phase3.js: "totalCost ≤ budget" PASS, "no two picks within minSpacing=1000m" PASS, "budget < siteCost → picks=[]" PASS, "candidate co-located with existing site rejected" PASS. |
-| AC-5 | "Scenario compare produces Optimized (greedy marginal) vs Obvious (raw demand density, ignores overlap); validate on Nairobi at the default budget that optimizedCoverageGain ≥ obviousCoverageGain · 1.15." | PASS | index.html lines 654–682: `scenarioCompare` implemented. Obvious path sorts by `cellRef.demand`, no spacing check, same budget. test_phase3.js: "Nairobi 1.15× target met: optG=0.8940 obvG=0.6516 ratio=1.372" — 1.37× ≥ 1.15, PASS. In-page selftest at line 1726 exercises this on every page load. |
-| AC-6 | "Per-site economics: demandShare = Σdemand(cells within R)/Σdemand(all); swaps/day = captureFactor·demandShare·cityDailySwaps; revenue/day = swaps/day·revenuePerSwap; payback(mo) = siteCapex/(revenue/day·30). Per-site swaps are standalone (may overlap)." | PASS | index.html lines 694–715: `demandShare` and `perSite` implement formulas exactly. test_phase3.js: "demandShare in [0,1]", "demandShare > 0 for city-center site", "siteCapex default = 30000 + 20×600 = 42000" — all PASS. paybackMonths = Infinity when revenuePerDay=0 guarded (line 714). |
-| AC-7 | "North Star anchored + deduped: availabilityGained = ΔdemandWeightedCoverage·cityDailySwaps from the portfolio coverage delta (each cell counted once via nearest site); availability per $1k = availabilityGained/(capital/1000); plan total swaps capped at cityDailySwaps." | PASS | index.html lines 643–651 (`portfolioCoverageGain`): re-runs `computeCoverage(existingSites + picks)` minus baseline — each cell counted once. `northStar` at lines 737–745 caps: `if (availabilityGained > cityDailySwaps) availabilityGained = cityDailySwaps`. test_phase3.js: "two co-located picks produce same availabilityGained as one (dedup proven)" PASS, "northStar × (capitalDeployed/1000) ≤ cityDailySwaps (cap enforced)" PASS. |
-| AC-8 | "Every economic output shown as a ±20% range on revenue/swap, captureFactor, AND cityDailySwaps, propagated to swaps/day, revenue/day, payback, under a permanent 'assumptions — edit me' banner that names cityDailySwaps as the dominant uncertainty." | PASS (with non-blocking display note) | `withRange` at lines 721–730: low = all three × 0.8, high = all three × 1.2. Banner at lines 156–159 is static HTML: "assumptions — edit me. cityDailySwaps is the dominant uncertainty (20× span, 1000–20000)" — always in DOM, not state-gated. UI panel (lines 1101–1110) shows all outputs as ranges. test_phase3.js: "cityDailySwaps included in band", "revenuePerDay.low = all ×0.8", "revenuePerDay.high = all ×1.2" — all PASS. NOTE: payback is displayed `pbLow–pbHigh` where `pbLow` is worst-case (longest months). Verified: "12.2–3.6 mo" displays worst-to-best. Spec does not mandate order, but this is counterintuitive. Non-blocking. |
-| AC-9 | "Optional buildability toggle (v1: user-painted no-go zones only) excludes painted candidates; when on, excluded zones never appear in recommendations." | PASS | index.html lines 1504–1531: toggle flips `buildabilityOn`, map click pushes `{ lng, lat, radiusM: 500 }` to `noGoZones`, triggers `runPhase3`. `generateCandidates` at lines 568–575 filters any candidate within `radiusM` of any zone using haversine. test_phase3.js: "candidate inside noGoZone is excluded" PASS, "fewer candidates after exclusion" PASS. No-go zones visualized as red markers (line 1237–1263), visual approximation noted via ponytail comment at line 1235. |
-| AC-10 | "Slider/lever changes re-run on cached data (no refetch) and update outputs in ~1s." | PASS | All 9 lever `change` listeners (lines 1479–1487) and budget slider listener (lines 1460–1464) call `runPhase3(_lastResult, _lastBbox, ...)` directly — no `fetch` anywhere in handlers. `runPhase3` rebuilds grid from cached POIs/roads, runs optimizer + economics in-memory. ~1600 cells × 40 candidates = O(64k distance ops) per iteration — well within 1s on any modern device. |
-| HR-1 | "Keyless core. The app runs end-to-end with zero keys. No public API (OpenFreeMap, Overpass, Open-Meteo, Nominatim) requires a key." | PASS | All endpoints called without auth. `grep ANTHROPIC_API_KEY index.html` = no output. test_phase3.js: "ANTHROPIC_API_KEY absent" and "no Anthropic token in source" both PASS. |
-| HR-2 | "Key never on the client. ANTHROPIC_API_KEY exists only as a server-side env var in api/summary.js. It must never appear in index.html, any client bundle, or git." | PASS | Zero matches for `ANTHROPIC_API_KEY` or `sk-ant-` in index.html. `api/summary.js` not yet present (Phase 6 scope). test_phase3.js static sweep confirms. |
-| HR-3 | "Never dead-end. Every external fetch has a labeled fallback to bundled sample data ('cached sample'). The app never blanks on a slow/failed/429 call." | PASS | Overpass: primary → mirror → SAMPLE_POIS labeled "cached sample" (lines 803–813). Open-Meteo: live → SAMPLE_WEATHER (lines 872–874). Roads: live → mirror → `ways: []` with zero-roadDensity graceful degradation (line 857). CSV load: catch → empty sites (line 1552). Budget too small: UI shows explicit message (line 1084). |
-| HR-4 | "Economics are ranges, never fabricated points. Every economic output is shown as a ±20% band on revenue/swap, captureFactor, AND cityDailySwaps, under the permanent 'assumptions — edit me' banner. No single number presented as truth." | PASS | As AC-8 above. UI renders only `low–high` for swaps/day, revenue/day, payback, and North Star. No bare midpoint is displayed. Banner is static, always visible. |
-| HR-5 | "Swap accounting is deduped. The scorecard total / North Star are computed from the portfolio's coverage delta (each cell counted once via nearest site), never by summing per-site swaps. Plan total swaps never exceed cityDailySwaps." | PASS | As AC-7 above. `portfolioCoverageGain` uses portfolio-level `computeCoverage` re-run, not sum of per-site swaps. test_phase3.js dedup proof PASS. |
-| HR-6 | "No invented numbers. No state, field, default, or requirement beyond what dump.md states." | PASS | All 9 lever defaults match dump.md F-A3 exactly. Candidate cutoff=40, spacing=1000m, noGoRadius=500m all from spec.md resolved OPEN QUESTIONs. siteCapex formula (30000+20×600=42000) matches dump. |
-| HR-7 | "Attribution ships. Map © OpenFreeMap, © OpenMapTiles. Data © OpenStreetMap contributors. Weather by Open-Meteo. Visible in the UI." | PARTIAL-PASS | "Weather by Open-Meteo" is explicitly in static HTML as `<div id="weather-credit">` (line 109) — always visible. MapLibre initialized with `attributionControl: true` (line 942) which auto-injects "© OpenMapTiles © OpenStreetMap contributors" from tile style metadata at runtime (standard MapLibre behavior). The exact copyright strings are NOT hard-coded in the static HTML — they rely on runtime tile style injection. test_phase3.js checks for `tiles.openfreemap.org/styles/positron` URL and "Weather by Open-Meteo" text only; the © strings are not tested. The mechanism is correct and standard, but cannot be verified without a live browser. Non-blocking. |
-| HR-8 | "Models are pure functions over cached data. Budget/lever changes re-run on cached data, no refetch." | PASS | `runPhase3` (line 1038) takes a pre-cached result, no `fetch` call anywhere in lever/slider handlers. Both `optimizer` and `economics` are IIFEs with no DOM or fetch access — confirmed by successful Node eval in test_phase3.js. |
-| HR-9 | "Mark intentional simplifications with a ponytail: comment; name the ceiling and upgrade path." | PASS | 15 ponytail comments in index.html. Phase 3 specific: no OSM snapping (line 550), no-go circle visual approximation (line 1235), plan total swaps cap (lines 735+742), obvious path illustrative (line 666). All name ceiling and upgrade path. |
+Criteria source: ROADMAP.md lines 84–91, .pipeline/spec.md, CLAUDE.md hard rules (7 rules)
+Verification method: Source inspection of index.html + node test suites (no browser available). All four test suites run directly with `node`.
 
 ---
 
-### Non-blocking observations
+### Test Suite Results
 
-**1. Payback range displays worst-to-best order**
-`withRange` names bands as `{ low, mid, high }` based on input scale (×0.8 / ×1.0 / ×1.2), but payback is an inverse of revenue — so `band.paybackMonths.low` (×0.8 inputs = less revenue = longer payback) is numerically larger than `band.paybackMonths.high`. The UI displays `${pbLow}–${pbHigh}` producing e.g. "12.2–3.6 mo" (worst to best). The spec does not specify ordering, so this is not a violation — but it reads counterintuitive. Suggest displaying as `${pbHigh}–${pbLow} mo` or labeling the direction before Phase 4 adds ranked cards where this will matter more.
+| Suite | Assertions | Failures |
+|-------|-----------|---------|
+| test_phase1.js | 140 | 0 |
+| test_phase2.js | 96 | 0 |
+| test_phase3.js | 114 | 0 |
+| test_phase4.js | 70 | 0 |
+| **Total** | **420** | **0** |
 
-**2. No-go zone visual is a dot, not a circle**
-`renderNoGoLayer` renders a `circle-radius: 14` pixel dot, not a to-scale 500m circle (line 1235). The exclusion logic haversine-correctly uses 500m. The visual feedback does not show users the actual exclusion area. `ponytail:` comment at line 1235 names the ceiling and upgrade (turf.circle + polygon fill). Accepted behavior per spec.md.
+---
 
-**3. Phase 3 panel + provenance overlap on very small viewports**
-`#phase3-panel` is `position: absolute; top: 10px; left: 10px` with no `max-height` or `overflow`. At ~490px tall it will overlap `#provenance` (bottom: 28px) on map areas shorter than ~560px. Normal laptop viewport (1030px map area after toolbar) is fine. Pre-Phase-4 recommendation: add `max-height: calc(100vh - 100px); overflow-y: auto` to the panel before more rows are added.
+### Results: ROADMAP Acceptance Criteria (lines 84–91)
 
-**4. Attribution strings not in static HTML (HR-7 note)**
-The required "Map © OpenFreeMap, © OpenMapTiles. Data © OpenStreetMap contributors." text is not hard-coded in the HTML body. MapLibre delivers it at runtime via `attributionControl: true`. This is correct standard behavior for MapLibre apps, and the test suite does not flag it. However, if the hard rule "visible in the UI" is interpreted as "must appear in static source," consider adding an explicit attribution `<div>` alongside `#weather-credit` to make it unconditionally verifiable.
+| Criterion | Status | Evidence |
+|-----------|--------|----------|
+| 2D work map shows demand heat + existing sites + coverage radii + recommended sites together | PASS | `renderCoverageRadiiLayer` (index.html:1295) adds `coverage-radii` fill layer via `turf.circle`. Called from `runPhase3` (line 1123) alongside `renderRecommendedLayer` and `renderStationsLayer`. Demand/gap layers already present from Phase 2. All four layers co-exist. |
+| Ranked site cards: rank, location label, payback range, incremental coverage, plain-English rationale | PASS | `updateRankedCards` (index.html:1481) renders per-pick: rank badge `#N`, coordinate label, `${pbHigh}–${pbLow} mo` payback range, `+${deltaCoverage} cells` incremental (marginal, deduped via `sitesBeforeThisPick.concat`), and `buildRationaleString` POI+distance rationale. test_phase4.js tests 9, 12 PASS. |
+| Scorecard: coverage now→after, capital deployed, # stations, blended payback range, availability per $1k (North Star), deduped at portfolio level | PASS | `updateScorecardPanel` (index.html:1441) renders all 5 fields. North Star via `economics.northStar` (deduped `portfolioCoverageGain`). Blended payback uses portfolio delta fraction, not sum-of-per-site. HR-5 dedup verified: test_phase4.js tests 1, 14 PASS (co-located picks produce same availabilityGained; portfolioAvail <= sumAvail). |
+| Manual drop: dropping a custom candidate pin shows its economics and coverage contribution | PASS | `phase3State.manualDropOn` flag (line 1057), `#manual-drop-toggle` button (line 185), map click handler (line 1848–1870) drops pin, calls `showManualDropPanel` (line 1531) showing swaps/day range, revenue/day range, payback range, +N cells coverage contribution. `renderManualDropLayer` renders amber marker. test_phase4.js test 7 PASS. |
+| Obvious-vs-optimized toggle visibly shows optimized winning on scorecard, same budget, <60s, no login/key | PASS | `#scenario-toggle` button (index.html:196), `updateScenarioView` (line 1405) re-renders scorecard + ranked cards + recommended markers from stored `scenario.optimized` vs `scenario.obvious` with no recompute or fetch. `updateAhaExplain` (line 1427) shows "Optimized +X% vs Obvious +Y% coverage — optimized wins by Z×." No login, no key (HR-1/HR-2 verified). |
+| Aha gate: Nairobi default budget, optimizedCoverageGain >= obviousCoverageGain * 1.15; spacing/overlap delta surfaced | PASS | test_phase4.js test 6 PASS: live-computed ratio >= 1.15 at $500k budget. test 15 PASS: spec literal `optG >= obvG * 1.15`. Ratio varies across budgets (not hardcoded). `updateAhaExplain` also renders: "Obvious clusters in the CBD and overlaps; optimized spaces sites ~1km apart for non-overlapping coverage." — spacing/overlap delta is surfaced in the UI. |
+
+---
+
+### Results: CLAUDE.md Hard Rules
+
+| Rule | Status | Evidence |
+|------|--------|----------|
+| HR-1 Keyless core — no API key required for any function | PASS | Phase 4 reads only cached Phase 3 state. No new fetch added. `renderCoverageRadiiLayer` uses Turf already loaded. test_phase4.js test 11: `api/summary` absent. |
+| HR-2 Key never on client — ANTHROPIC_API_KEY absent | PASS | test_phase4.js test 11 PASS: `ANTHROPIC_API_KEY` not found in index.html source. |
+| HR-3 Never dead-end — graceful empty state when picks.length === 0 | PASS | `updateScorecardPanel` (line 1464) and `updateRankedCards` (line 1484) both render "Budget too small for one site" message and return cleanly. No throw, no blank. spec.md edge-case requirement satisfied. |
+| HR-4 Economics are ranges, never points — every economic output as ±20% band | PASS | Scorecard shows blended payback as `pbHigh–pbLow mo`, North Star as `nsLow–nsHigh sw/day`. Ranked cards show `pbHigh–pbLow mo`. Manual drop panel shows swaps/revenue/payback as ranges. test_phase4.js test 2: payback band has `low/mid/high`, Infinity-guarded. test 16: all 3 inputs (revenuePerSwap, captureFactor, cityDailySwaps) affect the band. |
+| HR-5 Swap accounting deduped — North Star from portfolioCoverageGain, plan swaps never exceed cityDailySwaps | PASS | `economics.northStar` (line 1117) called with deduped portfolio path. test_phase4.js test 1: `avail2 <= cityDailySwaps`. test 14: `portfolioAvail <= sumAvail` (no double-count). Scorecard uses this value directly. |
+| HR-6 No invented numbers — no state/field/default beyond what spec states | PASS | Phase 4 adds only: `manualDropOn` boolean, `scenarioView` string, `lastPois` array, `scenarioView` toggle — all explicitly listed in spec.md. No unlisted fields. |
+| HR-7 Attribution ships — static div in HTML | PASS | `<div id="map-attribution">Map © OpenFreeMap, © OpenMapTiles · Data © OpenStreetMap contributors</div>` at index.html:139 (static HTML, unconditionally present). `<div id="weather-credit">Weather by Open-Meteo</div>` at line 138. test_phase4.js test 9: all 4 attribution strings found in source, PASS. |
+
+---
+
+### Results: Carry-Forward Items (spec.md section 6)
+
+| Item | Status | Evidence |
+|------|--------|----------|
+| 6a. No-go zone true 500m circle (was 14px dot) | PASS | `renderNoGoLayer` (index.html:1349) uses `turf.circle([z.lng, z.lat], z.radiusM, {units:'meters'})` polygon fill. Pixel dot rendering removed. test_phase4.js test 8: vertices within 25m of 500m radius center. |
+| 6b. #phase3-panel max-height + overflow | PASS | index.html line 60: `max-height: calc(100vh - 120px); overflow-y: auto;` added to `#phase3-panel` CSS rule with comment "Phase 4: prevent overlap with #provenance on short viewports". |
+| 6c. Static #map-attribution div | PASS | See HR-7 above. `<div id="map-attribution">` present at line 139 in static HTML. |
+
+---
+
+### Minor Observations (non-blocking)
+
+1. `test_phase1.js` FORBIDDEN array (line 245–264) includes `'scorecard'` but the array is declared and never iterated in assertions — it is dead code. The comment on line 266 correctly notes `'scorecard'` was removed from the active PHASE5_INDICATORS guard, but the dead FORBIDDEN array was not cleaned up. Has zero test impact (all 140 assertions pass). Not a spec violation.
+
+2. Blended payback in the scorecard uses portfolio delta fraction as a proxy for blended demand share (spec.md line 82 acknowledges this as the simpler correct approach with a `ponytail:` comment present at index.html:1456). This is explicitly spec-allowed.
 
 ---
 
 ### Summary
 
-All 10 ROADMAP acceptance criteria PASS. All 9 CLAUDE.md hard rules PASS or PARTIAL-PASS (HR-7 runtime-only). 355 total assertions across all three test suites pass at zero failures. The Nairobi 1.15× optimizer validation target is exceeded at 1.37×. Economics bands correctly include all three required uncertainty inputs. The North Star dedup proof holds (co-located picks produce the same availabilityGained). Plan total swaps cap is enforced. No API key appears in the client. The three non-blocking issues — payback display order, no-go visual approximation, panel overflow on small screens — are either spec-aligned, ponytail-documented, or cosmetic. None affect the correctness of the optimizer, economics model, or hard-rule compliance.
+All 6 ROADMAP Phase 4 acceptance criteria PASS. All 7 CLAUDE.md hard rules PASS. All 3 carry-forward items PASS. 420 assertions across 4 test suites, 0 failures. The aha gate criterion is verified live-computed (not hardcoded) with ratio >= 1.15 at Nairobi default budget. The one dead FORBIDDEN array entry in test_phase1.js is a cosmetic remnant with no test or functional impact.
 
 **VERDICT: SHIP**
-
-### Blocking bugs
-None.
-
-### Non-blocking bugs / pre-Phase-4 cleanup suggestions
-- Payback range display: swap to `${pbHigh}–${pbLow} mo` so the range reads short-to-long (or label the direction explicitly).
-- Phase 3 panel: add `max-height` + `overflow-y: auto` before Phase 4 adds more rows.
-- Consider hard-coding "Map © OpenFreeMap, © OpenMapTiles. Data © OpenStreetMap contributors." as a static element alongside `#weather-credit` to make attribution unconditionally verifiable without a live browser.
