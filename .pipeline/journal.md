@@ -138,3 +138,7 @@ note: all 7 hard rules PASS, 5 ROADMAP ACs met, scope-guard edits surgical, no s
 ## 2026-06-25 17:25 — product-qa · feature: phase-5-globe-toggle
 status: QA PASS — SHIP
 note: 499 assertions 0 failures (140/94/113/69/83, authoritative node run). All 5 ROADMAP ACs PASS (same-data globe columns+arcs+fly-in, no-refetch toggle, 2D default, visibilitychange pause, WebGL+CDN-blocked two-layer degrade). All 7 hard rules PASS: globe.gl@2 keyless, MapLibre v4.7.1 untouched, no Phase 6 artifacts, economics/banner + dedup untouched, attribution visible both views (static 2D + globe overlays z-15). Never-dead-end fix verified live.
+
+## 2026-06-25 18:02 — product-qa (confirmation on merged main) · feature: phase-5-globe-toggle
+status: QA PASS — SHIP, no blocking bugs
+note: re-run on merged main HEAD 65c48dd. 499 assertions 0 failures (140/94/113/69/83, authoritative node run). All 5 Phase 5 ACs + all 7 hard rules PASS. 3 non-blocking (dead FORBIDDEN array, both attribution divs in DOM during globe, payback worst-to-best order) — all pre-existing/cosmetic, none fixed. Nothing to fix.
