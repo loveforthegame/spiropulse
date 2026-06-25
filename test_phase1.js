@@ -263,15 +263,14 @@ const FORBIDDEN = [
   'swapRange',
 ];
 
-// Phase 4+ indicators — 'captureFactor', 'cityDailySwaps' removed: Phase 3 legitimate.
-// 'tessellat' was removed when Phase 2 shipped; 'captureFactor'/'cityDailySwaps' removed now.
-const PHASE4_INDICATORS = [
+// Phase 5/6+ indicators — 'scorecard' removed: Phase 4 legitimate.
+// 'tessellat' was removed when Phase 2 shipped; 'captureFactor'/'cityDailySwaps' removed at Phase 3; 'scorecard' removed now.
+const PHASE5_INDICATORS = [
   'api/summary',
-  'scorecard',
   'revenueRange',
   'swapRange',
 ];
-for (const f of PHASE4_INDICATORS) {
+for (const f of PHASE5_INDICATORS) {
   assert(!SRC.includes(f), `later-phase indicator "${f}" absent`);
 }
 

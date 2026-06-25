@@ -424,10 +424,11 @@ assert(SRC.includes('const optimizer'),  'optimizer IIFE present');
 assert(SRC.includes('const economics'),  'economics IIFE present');
 assert(SRC.includes('const phase3State'), 'phase3State present');
 
-// Phase 4 UI artifacts are NOT present (scorecard, ranked cards, manual-drop)
-const PHASE4_FORBIDDEN = ['scorecard-panel', 'ranked-cards', 'manual-drop', 'viz-3d', 'api/summary'];
-for (const f of PHASE4_FORBIDDEN) {
-  assert(!SRC.includes(f), `Phase 4 artifact "${f}" absent`);
+// Phase 5/6 artifacts are NOT present (scorecard-panel, ranked-cards, manual-drop are now Phase 4 legitimate)
+// 'scorecard-panel', 'ranked-cards', 'manual-drop' removed from guard — Phase 4 legitimate.
+const PHASE5_FORBIDDEN = ['viz-3d', 'api/summary'];
+for (const f of PHASE5_FORBIDDEN) {
+  assert(!SRC.includes(f), `Phase 5/6 artifact "${f}" absent`);
 }
 
 // Permanent assumptions banner naming cityDailySwaps

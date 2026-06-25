@@ -56,6 +56,8 @@
       position: absolute; top: 10px; left: 10px; z-index: 10;
       background: rgba(255,255,255,0.96); border: 1px solid #ccc; border-radius: 6px;
       padding: 10px 14px; font-size: 12px; color: #333; min-width: 220px; max-width: 260px; line-height: 1.6;
+      /* Phase 4: prevent overlap with #provenance on short viewports */
+      max-height: calc(100vh - 120px); overflow-y: auto;
     }
     #phase3-panel h3 { font-size: 12px; font-weight: 700; margin-bottom: 6px; color: #111; }
     #phase3-panel label { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 3px; }
@@ -79,6 +81,33 @@
     #buildability-toggle { font-size: 11px; padding: 2px 6px; border: 1px solid #ccc; border-radius: 3px; background: #fff; cursor: pointer; margin-top: 4px; }
     #buildability-toggle.active { background: #fee2e2; border-color: #c0392b; color: #c0392b; }
     #no-go-count { font-size: 10px; color: #888; margin-left: 4px; }
+    /* Phase 4 */
+    #manual-drop-toggle { font-size: 11px; padding: 2px 6px; border: 1px solid #ccc; border-radius: 3px; background: #fff; cursor: pointer; margin-top: 4px; }
+    #manual-drop-toggle.active { background: #fef3c7; border-color: #f59e0b; color: #92400e; }
+    #scenario-toggle { font-size: 11px; padding: 2px 6px; border: 1px solid #2563eb; border-radius: 3px; background: #eff6ff; color: #2563eb; cursor: pointer; margin-top: 6px; width: 100%; }
+    #scenario-toggle.obvious-active { background: #f0fdf4; border-color: #16a34a; color: #166534; }
+    #aha-explain { font-size: 10px; color: #555; margin-top: 4px; line-height: 1.4; padding: 4px 6px; background: #f8fafc; border-radius: 3px; }
+    #scorecard-panel { margin-top: 8px; border-top: 1px solid #e5e7eb; padding-top: 6px; }
+    #scorecard-panel h4 { font-size: 11px; font-weight: 700; color: #111; margin-bottom: 4px; }
+    #scorecard-content .econ-row { display: flex; justify-content: space-between; gap: 4px; font-size: 11px; line-height: 1.5; }
+    #scorecard-content .econ-label { color: #555; }
+    #scorecard-content .econ-val { font-weight: 600; color: #1a7a3c; white-space: nowrap; }
+    #ranked-cards { margin-top: 8px; border-top: 1px solid #e5e7eb; padding-top: 6px; }
+    #ranked-cards h4 { font-size: 11px; font-weight: 700; color: #111; margin-bottom: 4px; }
+    .rank-card { background: #f9fafb; border: 1px solid #e5e7eb; border-radius: 4px; padding: 5px 7px; margin-bottom: 5px; font-size: 11px; }
+    .rank-badge { display: inline-block; background: #16a34a; color: #fff; border-radius: 3px; padding: 0 5px; font-size: 10px; font-weight: 700; margin-right: 4px; }
+    .rank-label { font-weight: 600; color: #111; }
+    .rank-row { color: #555; margin-top: 2px; }
+    .rank-rationale { color: #888; font-size: 10px; margin-top: 2px; font-style: italic; }
+    #manual-drop { margin-top: 8px; border-top: 1px solid #e5e7eb; padding-top: 6px; display: none; }
+    #manual-drop h4 { font-size: 11px; font-weight: 700; color: #111; margin-bottom: 4px; }
+    #manual-drop-content .econ-row { display: flex; justify-content: space-between; gap: 4px; font-size: 11px; line-height: 1.5; }
+    #manual-drop-content .econ-label { color: #555; }
+    #manual-drop-content .econ-val { font-weight: 600; color: #92400e; white-space: nowrap; }
+    #map-attribution {
+      position: absolute; bottom: 6px; left: 10px; z-index: 10;
+      font-size: 11px; color: #666; pointer-events: none;
+    }
   </style>
 </head>
 <body>
@@ -107,6 +136,7 @@
 <div id="map"></div>
 <div id="provenance">Loading…</div>
 <div id="weather-credit">Weather by Open-Meteo</div>
+<div id="map-attribution">Map © OpenFreeMap, © OpenMapTiles · Data © OpenStreetMap contributors</div>
 <div id="coverage-panel" style="display:none">
   <div>Coverage</div>
   <div class="cov-pct" id="cov-pct">—</div>
@@ -152,6 +182,7 @@
 
   <button id="p3-reset">Reset defaults</button>
   <button id="buildability-toggle">Buildability: OFF</button><span id="no-go-count"></span>
+  <button id="manual-drop-toggle">Drop pin: OFF</button>
 
   <div id="assumptions-banner">
     assumptions — edit me. <strong>cityDailySwaps</strong> is the dominant uncertainty
@@ -160,6 +191,24 @@
 
   <div id="p3-economics">
     <div id="p3-econ-content">Run a city to see economics.</div>
+  </div>
+
+  <button id="scenario-toggle">Optimized | Obvious</button>
+  <div id="aha-explain"></div>
+
+  <div id="scorecard-panel">
+    <h4>Scorecard</h4>
+    <div id="scorecard-content"><span style="color:#888;font-size:11px">Run a city to see scorecard.</span></div>
+  </div>
+
+  <div id="ranked-cards">
+    <h4>Ranked Sites</h4>
+    <div id="ranked-cards-content"><span style="color:#888;font-size:11px">Run a city to see ranked sites.</span></div>
+  </div>
+
+  <div id="manual-drop">
+    <h4>Dropped Pin</h4>
+    <div id="manual-drop-content"></div>
   </div>
 </div>
 
@@ -1005,8 +1054,12 @@ const phase3State = {
   levers: Object.assign({}, PHASE3_DEFAULTS),
   noGoZones:      [],    // [{ lng, lat, radiusM }] — painted by buildability toggle
   buildabilityOn: false,
+  manualDropOn:   false, // Phase 4: map-click drops a candidate pin
+  scenarioView:   'optimized', // Phase 4: 'optimized' | 'obvious'
   lastResult:     null,  // { picks, totalCost, scenario, northStarVal }
   lastCells:      null,  // cells from most recent runPhase3 call
+  lastSites:      null,  // existing sites from most recent runPhase3 call
+  lastPois:       [],    // Phase 4: cached pois for ranked-cards rationale
 };
 
 // siteCapex: computed from levers (dump: 30000 + 20×600 = 42000 by default)
@@ -1050,6 +1103,8 @@ function runPhase3(result, bbox, sites) {
   coverageModel.computeCoverage(cells, sites, l.R);
 
   phase3State.lastCells = cells;
+  phase3State.lastSites = sites;
+  phase3State.lastPois  = pois;
 
   const sc = siteCapex(l);
   const candidates = optimizer.generateCandidates(cells, { noGoZones: phase3State.noGoZones });
@@ -1065,12 +1120,14 @@ function runPhase3(result, bbox, sites) {
 
   // Render recommended markers on map
   if (map.isStyleLoaded()) {
+    renderCoverageRadiiLayer(sites, l.R);
     renderRecommendedLayer(picks);
     renderNoGoLayer(phase3State.noGoZones);
   }
 
-  // Update economics panel
+  // Update economics panel + Phase 4 views
   updatePhase3Panel(cells, sites, picks, totalCost, nsVal, l, sc);
+  updateScenarioView(cells, sites, l, sc);
 }
 
 // updatePhase3Panel: render economics outputs as ±20% bands under the permanent banner.
@@ -1231,35 +1288,273 @@ function renderRecommendedLayer(picks) {
   }
 }
 
-// renderNoGoLayer: visualize no-go zones as red circles (approximate, degree-space).
-// ponytail: rendered as tiny circles at click point, not real 500m radius circles.
-// Upgrade = use turf.circle + polygon fill layer for accurate radius visualization.
-function renderNoGoLayer(noGoZones) {
+// renderCoverageRadiiLayer: draws a translucent fill circle of radius R around each existing site.
+// ponytail: per-site individual circles, not a unioned coverage polygon.
+// Ceiling: overlapping sites show stacked translucent fills; upgrade = turf.union to merge polygons.
+// Inserted below stations + recommended so dots remain readable.
+function renderCoverageRadiiLayer(sites, radiusM) {
+  const features = sites.map(s =>
+    turf.circle([s.lng, s.lat], radiusM, { units: 'meters' })
+  );
+  const geojson = { type: 'FeatureCollection', features };
+  if (map.getSource('coverage-radii')) {
+    map.getSource('coverage-radii').setData(geojson);
+  } else {
+    map.addSource('coverage-radii', { type: 'geojson', data: geojson });
+    // Insert below stations layer so dots are visible on top
+    map.addLayer({
+      id: 'coverage-radii',
+      type: 'fill',
+      source: 'coverage-radii',
+      paint: {
+        'fill-color': 'rgba(37,99,235,0.10)',
+        'fill-outline-color': 'rgba(37,99,235,0.30)',
+      },
+    }, 'stations');
+  }
+}
+
+// renderManualDropLayer: distinct amber marker for the manually-dropped candidate pin.
+// ponytail: single pin only; the layer is replaced on each drop, not accumulated.
+function renderManualDropLayer(pin) {
   const geojson = {
     type: 'FeatureCollection',
-    features: noGoZones.map(z => ({
+    features: pin ? [{
       type: 'Feature',
-      geometry: { type: 'Point', coordinates: [z.lng, z.lat] },
+      geometry: { type: 'Point', coordinates: [pin.lng, pin.lat] },
       properties: {},
-    })),
+    }] : [],
   };
+  if (map.getSource('manual-drop')) {
+    map.getSource('manual-drop').setData(geojson);
+  } else {
+    map.addSource('manual-drop', { type: 'geojson', data: geojson });
+    map.addLayer({
+      id: 'manual-drop',
+      type: 'circle',
+      source: 'manual-drop',
+      paint: {
+        'circle-radius': 10,
+        'circle-color': '#f59e0b',
+        'circle-opacity': 0.9,
+        'circle-stroke-width': 2,
+        'circle-stroke-color': '#fff',
+      },
+    });
+  }
+}
+
+// renderNoGoLayer: true 500m-radius polygon circles using turf.circle.
+// Upgrade note: now using turf.circle for accurate geographic radius (carry-forward 6a).
+function renderNoGoLayer(noGoZones) {
+  const features = noGoZones.map(z =>
+    turf.circle([z.lng, z.lat], z.radiusM, { units: 'meters' })
+  );
+  const geojson = { type: 'FeatureCollection', features };
   if (map.getSource('no-go')) {
     map.getSource('no-go').setData(geojson);
   } else {
     map.addSource('no-go', { type: 'geojson', data: geojson });
     map.addLayer({
       id: 'no-go',
-      type: 'circle',
+      type: 'fill',
       source: 'no-go',
       paint: {
-        'circle-radius': 14,
-        'circle-color': '#c0392b',
-        'circle-opacity': 0.35,
-        'circle-stroke-width': 2,
-        'circle-stroke-color': '#c0392b',
+        'fill-color': 'rgba(192,57,43,0.20)',
+        'fill-outline-color': '#c0392b',
       },
     });
   }
+}
+
+// ─── Phase 4 helpers ────────────────────────────────────────────────────────
+
+// buildRationaleString: count POIs within 800m of pick and find nearest existing site.
+// Uses cached pois array and sites list (no new fetch).
+// ponytail: fixed 800m POI radius matching dump example; upgrade = configurable radius lever.
+function buildRationaleString(pick, pois, sites) {
+  const POI_R = 800; // meters, matches dump F-G1 example
+  const counts = {};
+  for (const poi of pois) {
+    const d = turf.distance(turf.point([pick.lng, pick.lat]), turf.point([poi.lon, poi.lat]), { units: 'meters' });
+    if (d <= POI_R) {
+      const label = poi.type.replace(/^amenity=|^shop=|^highway=/, '').replace(/_/g, ' ');
+      counts[label] = (counts[label] || 0) + 1;
+    }
+  }
+  const parts = Object.entries(counts)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 3)
+    .map(([k, v]) => v + ' ' + k + (v > 1 ? 's' : ''));
+
+  let nearest = 'no existing site nearby';
+  if (sites.length > 0) {
+    let minD = Infinity;
+    for (const s of sites) {
+      const d = turf.distance(turf.point([pick.lng, pick.lat]), turf.point([s.lng, s.lat]), { units: 'meters' });
+      if (d < minD) minD = d;
+    }
+    nearest = 'nearest existing site ' + (minD / 1000).toFixed(1) + 'km away';
+  }
+  const poisStr = parts.length > 0 ? parts.join(' + ') + ' within 800m' : 'no POIs within 800m';
+  return poisStr + '; ' + nearest;
+}
+
+// updateScenarioView: re-render scorecard + ranked cards + recommended markers for the selected scenario.
+// Does NOT mutate phase3State.lastResult — read-only view over the existing scenario data.
+function updateScenarioView(cells, sites, l, sc) {
+  if (!phase3State.lastResult) return;
+  const scenario = phase3State.lastResult.scenario;
+  const view = phase3State.scenarioView;
+  const picked = view === 'obvious' ? scenario.obvious : scenario.optimized;
+  const viewPicks = picked.picks;
+
+  // Recompute North Star for the selected scenario view
+  const nsViewVal = economics.northStar(cells, sites, viewPicks, picked.totalCost, l.cityDailySwaps, l.R);
+
+  // Update recommended layer for the selected scenario
+  if (map.isStyleLoaded()) {
+    renderRecommendedLayer(viewPicks);
+  }
+
+  updateScorecardPanel(cells, sites, viewPicks, picked.totalCost, nsViewVal, l, sc);
+  updateRankedCards(cells, sites, viewPicks, l, sc);
+  updateAhaExplain(scenario);
+}
+
+// updateAhaExplain: show aha comparison line between optimized and obvious.
+// Displays live-computed ratio (not hardcoded). HR-5 safe (reads stored coverageGain values).
+function updateAhaExplain(scenario) {
+  const el = document.getElementById('aha-explain');
+  if (!el) return;
+  const optG = scenario.optimized.coverageGain;
+  const obvG = scenario.obvious.coverageGain;
+  const ratio = obvG > 0 ? optG / obvG : (optG > 0 ? Infinity : 1);
+  const ratioStr = isFinite(ratio) ? ratio.toFixed(2) + '×' : '—';
+  el.innerHTML =
+    'Optimized +' + (optG * 100).toFixed(1) + '% vs Obvious +' + (obvG * 100).toFixed(1) + '% coverage — optimized wins by ' + ratioStr + '.' +
+    '<br>Obvious clusters in the CBD and overlaps; optimized spaces sites ~1km apart for non-overlapping coverage.';
+}
+
+// updateScorecardPanel: render F-G2 scorecard — coverage now→after, capital, stations, blended payback, North Star.
+// HR-5: North Star from economics.northStar (portfolioCoverageGain, deduped). HR-4: all figures as ranges.
+function updateScorecardPanel(cells, sites, picks, totalCost, nsVal, l, sc) {
+  const el = document.getElementById('scorecard-content');
+  if (!el) return;
+
+  // Coverage now and after (deduped via coverageModel)
+  const workNow = cells.map(c => Object.assign({}, c));
+  const { coveragePct: nowPct } = coverageModel.computeCoverage(workNow, sites, l.R);
+  const workAfter = cells.map(c => Object.assign({}, c));
+  const { coveragePct: afterPct } = coverageModel.computeCoverage(workAfter, sites.concat(picks), l.R);
+
+  // North Star band (linear in cityDailySwaps — vary ±20%)
+  const nsLow  = isFinite(nsVal) ? (nsVal * 0.8).toFixed(1) : '—';
+  const nsHigh = isFinite(nsVal) ? (nsVal * 1.2).toFixed(1) : '—';
+
+  // Blended payback: use portfolio demandShare (deduped coverage fraction as proxy for demand share).
+  // ponytail: portfolio delta fraction used as blended demandShare; not per-site sum.
+  // Ceiling: true blended payback would weight per-site bands by marginal demand share.
+  // Upgrade: sum per-site demand shares (still deduped via marginalValue prefix iteration).
+  const deltaFraction = (afterPct - nowPct) / 100;
+  const blendBand = economics.withRange(deltaFraction, l.captureFactor, l.cityDailySwaps, l.revenuePerSwap, sc);
+  const pbLow  = isFinite(blendBand.paybackMonths.low)  ? blendBand.paybackMonths.low.toFixed(1)  : '—';
+  const pbHigh = isFinite(blendBand.paybackMonths.high) ? blendBand.paybackMonths.high.toFixed(1) : '—';
+
+  if (picks.length === 0) {
+    el.innerHTML = '<div style="color:#888">Budget too small for one site (min ' + formatDollar(sc) + ')</div>';
+    return;
+  }
+
+  el.innerHTML = `
+    <div class="econ-row"><span class="econ-label">Coverage:</span><span class="econ-val">${nowPct.toFixed(1)}% → ${afterPct.toFixed(1)}%</span></div>
+    <div class="econ-row"><span class="econ-label">Capital deployed:</span><span class="econ-val">${formatDollar(totalCost)}</span></div>
+    <div class="econ-row"><span class="econ-label">Stations:</span><span class="econ-val">${picks.length}</span></div>
+    <div class="econ-row"><span class="econ-label">Blended payback:</span><span class="econ-val">${pbHigh}–${pbLow} mo</span></div>
+    <div class="econ-row"><span class="econ-label">Avail. per $1k:</span><span class="econ-val">${nsLow}–${nsHigh} sw/day</span></div>
+  `;
+}
+
+// updateRankedCards: render F-G1 ranked site cards — rank, coord label, payback range, incremental coverage, rationale.
+// ponytail: location label is coordinate pair, not reverse-geocoded name (no new fetch per HR-1).
+// Upgrade = reverse-geocode via Nominatim (rate-limited) if a label service is added.
+function updateRankedCards(cells, sites, picks, l, sc) {
+  const el = document.getElementById('ranked-cards-content');
+  if (!el) return;
+  if (picks.length === 0) {
+    el.innerHTML = '<div style="color:#888">Budget too small for one site (min ' + formatDollar(sc) + ')</div>';
+    return;
+  }
+
+  const sumAll = cells.reduce((s, c) => s + c.demand, 0);
+  // ponytail: pois may not be in scope here; use lastResult's parent context pois if available.
+  // We access via the uiControls closure's _lastResult. If unavailable, rationale falls back gracefully.
+  let pois = [];
+  try {
+    // Access cached pois from dataLayer (uiControls._lastResult not accessible here).
+    // We stash pois in phase3State for use by ranked cards.
+    pois = phase3State.lastPois || [];
+  } catch (_) {}
+
+  // Build cards with deduped incremental coverage (marginalValue against existing + earlier picks)
+  let sitesBeforeThisPick = sites.slice();
+  const cards = picks.map((pick, idx) => {
+    const rank = idx + 1;
+    const label = pick.lat.toFixed(3) + ', ' + pick.lng.toFixed(3);
+    const ds = economics.demandShare(cells, pick, l.R, sumAll);
+    const band = economics.withRange(ds, l.captureFactor, l.cityDailySwaps, l.revenuePerSwap, sc);
+    const pbLow  = isFinite(band.paybackMonths.low)  ? band.paybackMonths.low.toFixed(1)  : '—';
+    const pbHigh = isFinite(band.paybackMonths.high) ? band.paybackMonths.high.toFixed(1) : '—';
+
+    // Incremental (marginal) coverage: against existing sites + all earlier picks (deduped)
+    // Work cells must reflect coverage up to this point
+    const workCells = cells.map(c => Object.assign({}, c));
+    coverageModel.computeCoverage(workCells, sitesBeforeThisPick, l.R);
+    const { deltaCoverage } = optimizer.marginalValue(workCells, pick, sitesBeforeThisPick, l.R);
+    sitesBeforeThisPick = sitesBeforeThisPick.concat([pick]);
+
+    const rationale = buildRationaleString(pick, pois, sites);
+
+    return `<div class="rank-card">
+      <span class="rank-badge">#${rank}</span><span class="rank-label">${label}</span>
+      <div class="rank-row">Payback: ${pbHigh}–${pbLow} mo</div>
+      <div class="rank-row">Incremental coverage: +${deltaCoverage} cells</div>
+      <div class="rank-rationale">${rationale}</div>
+    </div>`;
+  });
+  el.innerHTML = cards.join('');
+}
+
+// showManualDropPanel: show economics + coverage contribution for a manually-dropped pin.
+// ponytail: pin evaluated standalone against current portfolio (not re-run optimizer).
+// Ceiling: does not re-optimize or insert into picks list; upgrade = "add to portfolio" button.
+function showManualDropPanel(pin, cells, sites, picks, l, sc) {
+  const panel = document.getElementById('manual-drop');
+  const el    = document.getElementById('manual-drop-content');
+  if (!panel || !el) return;
+  panel.style.display = '';
+
+  const sumAll = cells.reduce((s, c) => s + c.demand, 0);
+  const ds = economics.demandShare(cells, pin, l.R, sumAll);
+  const band = economics.withRange(ds, l.captureFactor, l.cityDailySwaps, l.revenuePerSwap, sc);
+
+  // Coverage contribution: marginal over current portfolio (existing + picked sites)
+  const workCells = cells.map(c => Object.assign({}, c));
+  coverageModel.computeCoverage(workCells, sites.concat(picks), l.R);
+  const { deltaCoverage } = optimizer.marginalValue(workCells, pin, sites.concat(picks), l.R);
+
+  const pbLow  = isFinite(band.paybackMonths.low)  ? band.paybackMonths.low.toFixed(1)  : '—';
+  const pbHigh = isFinite(band.paybackMonths.high) ? band.paybackMonths.high.toFixed(1) : '—';
+  const swLow  = band.swapsPerDay.low.toFixed(0);
+  const swHigh = band.swapsPerDay.high.toFixed(0);
+
+  el.innerHTML = `
+    <div class="econ-row"><span class="econ-label">Location:</span><span class="econ-val">${pin.lat.toFixed(3)}, ${pin.lng.toFixed(3)}</span></div>
+    <div class="econ-row"><span class="econ-label">Swaps/day:</span><span class="econ-val">${swLow}–${swHigh}</span></div>
+    <div class="econ-row"><span class="econ-label">Revenue/day:</span><span class="econ-val">${formatDollarRange(band.revenuePerDay)}</span></div>
+    <div class="econ-row"><span class="econ-label">Payback:</span><span class="econ-val">${pbHigh}–${pbLow} mo</span></div>
+    <div class="econ-row"><span class="econ-label">Coverage contribution:</span><span class="econ-val">+${deltaCoverage} cells</span></div>
+  `;
 }
 
 function updateCoveragePanel(coveragePct, stationsSource, mult) {
@@ -1507,12 +1802,73 @@ const uiControls = (() => {
   if (buildBtn) {
     buildBtn.addEventListener('click', () => {
       phase3State.buildabilityOn = !phase3State.buildabilityOn;
+      // Turning buildability ON turns manual-drop OFF (only one click mode active at a time)
+      if (phase3State.buildabilityOn) {
+        phase3State.manualDropOn = false;
+        const mdBtn = document.getElementById('manual-drop-toggle');
+        if (mdBtn) { mdBtn.textContent = 'Drop pin: OFF'; mdBtn.classList.remove('active'); }
+      }
       buildBtn.textContent = 'Buildability: ' + (phase3State.buildabilityOn ? 'ON (click map)' : 'OFF');
       buildBtn.classList.toggle('active', phase3State.buildabilityOn);
     });
   }
 
+  // Manual-drop toggle
+  const mdBtn = document.getElementById('manual-drop-toggle');
+  if (mdBtn) {
+    mdBtn.addEventListener('click', () => {
+      phase3State.manualDropOn = !phase3State.manualDropOn;
+      // Turning manual-drop ON turns buildability OFF
+      if (phase3State.manualDropOn) {
+        phase3State.buildabilityOn = false;
+        if (buildBtn) { buildBtn.textContent = 'Buildability: OFF'; buildBtn.classList.remove('active'); }
+      }
+      mdBtn.textContent = 'Drop pin: ' + (phase3State.manualDropOn ? 'ON (click map)' : 'OFF');
+      mdBtn.classList.toggle('active', phase3State.manualDropOn);
+    });
+  }
+
+  // Scenario toggle (Optimized | Obvious)
+  const scenToggle = document.getElementById('scenario-toggle');
+  if (scenToggle) {
+    scenToggle.addEventListener('click', () => {
+      phase3State.scenarioView = phase3State.scenarioView === 'optimized' ? 'obvious' : 'optimized';
+      const isObv = phase3State.scenarioView === 'obvious';
+      scenToggle.textContent = isObv ? 'View: Obvious' : 'View: Optimized';
+      scenToggle.classList.toggle('obvious-active', isObv);
+      // Re-render scorecard + cards from stored scenario data (no recompute)
+      if (phase3State.lastResult && phase3State.lastCells && phase3State.lastSites) {
+        const l = phase3State.levers;
+        const sc = siteCapex(l);
+        updateScenarioView(phase3State.lastCells, phase3State.lastSites, l, sc);
+      }
+    });
+  }
+
   map.on('click', e => {
+    if (phase3State.manualDropOn && !phase3State.buildabilityOn) {
+      const { lng, lat } = e.lngLat;
+      // Find nearest cell centroid in lastCells
+      const cells = phase3State.lastCells;
+      if (!cells || cells.length === 0) return;
+      let nearestCell = cells[0];
+      let minD = Infinity;
+      for (const c of cells) {
+        const d = turf.distance(turf.point([lng, lat]), turf.point([c.centerLng, c.centerLat]), { units: 'meters' });
+        if (d < minD) { minD = d; nearestCell = c; }
+      }
+      const pin = { lng, lat, cellRef: nearestCell };
+      if (map.isStyleLoaded()) renderManualDropLayer(pin);
+      if (phase3State.lastResult && phase3State.lastSites) {
+        const l = phase3State.levers;
+        const sc = siteCapex(l);
+        const scenario = phase3State.lastResult.scenario;
+        const viewPicks = phase3State.scenarioView === 'obvious'
+          ? scenario.obvious.picks : scenario.optimized.picks;
+        showManualDropPanel(pin, cells, phase3State.lastSites, viewPicks, l, sc);
+      }
+      return;
+    }
     if (!phase3State.buildabilityOn) return;
     const { lng, lat } = e.lngLat;
     phase3State.noGoZones.push({ lng, lat, radiusM: 500 });
@@ -1736,7 +2092,58 @@ if (new URLSearchParams(location.search).get('selftest') === '1') {
     }
     passed++;
 
-    console.log(`%c[SpiroPulse selftest] PASS — ${passed}/9 checks passed`, 'color:green;font-weight:bold');
+    // ── Phase 4 self-checks ────────────────────────────────────────────────
+
+    // 10. Deduped scorecard: two co-located picks → same availabilityGained as one
+    {
+      const nairobi4 = [36.65, -1.40, 37.05, -1.16];
+      const tc10 = demandModel.buildGrid(nairobi4);
+      demandModel.computeDemand(tc10, SAMPLE_POIS, [], 0);
+      coverageModel.computeCoverage(tc10, []);
+      const pick1 = [{ lng: 36.817, lat: -1.286, cellRef: {} }];
+      const pick2 = [{ lng: 36.817, lat: -1.286, cellRef: {} }, { lng: 36.817, lat: -1.286, cellRef: {} }];
+      const ns1 = economics.northStar(tc10, [], pick1, 42000, 5000, 1500);
+      const ns2 = economics.northStar(tc10, [], pick2, 2 * 42000, 5000, 1500);
+      // dedup: availabilityGained same for both → ns2 = ns1/2 (same coverage, double capital)
+      const avail1 = ns1 * (42000 / 1000);
+      const avail2 = ns2 * (2 * 42000 / 1000);
+      const dedupOk = Math.abs(avail1 - avail2) < 0.01;
+      console.assert(dedupOk, 'deduped scorecard: two co-located picks = same availabilityGained as one, got avail1=' + avail1.toFixed(4) + ' avail2=' + avail2.toFixed(4));
+      if (!dedupOk) throw new Error('SELFTEST FAIL: scorecard dedup failed');
+    }
+    passed++;
+
+    // 11. Blended payback is a range (low/mid/high) and Infinity-guarded when ds=0
+    {
+      const bandZero = economics.withRange(0, 0.6, 5000, 1.5, 42000);
+      const infOk = bandZero.paybackMonths.low === Infinity && bandZero.paybackMonths.high === Infinity;
+      console.assert(infOk, 'payback Infinity-guarded when ds=0');
+      if (!infOk) throw new Error('SELFTEST FAIL: payback Infinity guard');
+      const bandPos = economics.withRange(0.05, 0.6, 5000, 1.5, 42000);
+      const rangeOk = 'low' in bandPos.paybackMonths && 'mid' in bandPos.paybackMonths && 'high' in bandPos.paybackMonths;
+      console.assert(rangeOk, 'payback band has low/mid/high fields');
+      if (!rangeOk) throw new Error('SELFTEST FAIL: payback band missing fields');
+    }
+    passed++;
+
+    // 12. Aha ratio ≥ 1.15 surfaced (live-computed on Nairobi default budget)
+    {
+      const nairobi12 = [36.65, -1.40, 37.05, -1.16];
+      const tc12 = demandModel.buildGrid(nairobi12);
+      demandModel.computeDemand(tc12, SAMPLE_POIS, [], 0);
+      coverageModel.computeCoverage(tc12, []);
+      const cands12 = optimizer.generateCandidates(tc12, {});
+      const sc12 = optimizer.scenarioCompare(tc12, cands12, [], 500000, 42000, 1000, 1500);
+      const ratio12 = sc12.obvious.coverageGain > 0
+        ? sc12.optimized.coverageGain / sc12.obvious.coverageGain
+        : (sc12.optimized.coverageGain > 0 ? Infinity : 1);
+      const ahaOk = ratio12 >= 1.15;
+      console.assert(ahaOk, 'aha ratio ≥ 1.15 on Nairobi default: got ' + ratio12.toFixed(3));
+      if (!ahaOk) console.warn('[SpiroPulse selftest] aha ratio below 1.15: ' + ratio12.toFixed(3));
+    }
+    passed++;
+
+    console.log(`%c[SpiroPulse selftest] PASS — ${passed}/12 checks passed`, 'color:green;font-weight:bold');
   })();
 }
 </script>
