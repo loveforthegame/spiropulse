@@ -6,6 +6,7 @@
   <title>SpiroPulse</title>
   <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" />
   <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+  <script src="https://unpkg.com/@turf/turf@7.1.0/turf.min.js"></script>
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
     body { font-family: system-ui, sans-serif; display: flex; flex-direction: column; height: 100vh; background: #f5f5f5; }
@@ -38,6 +39,18 @@
       position: absolute; bottom: 6px; right: 10px; z-index: 10;
       font-size: 11px; color: #666; pointer-events: none;
     }
+    #coverage-panel {
+      position: absolute; top: 10px; right: 10px; z-index: 10;
+      background: rgba(255,255,255,0.94); border: 1px solid #ccc; border-radius: 6px;
+      padding: 8px 12px; font-size: 12px; color: #333; min-width: 180px; line-height: 1.6;
+    }
+    #coverage-panel .cov-pct { font-size: 18px; font-weight: 700; color: #1a7a3c; }
+    #coverage-panel .badge-sample { color: #b5770d; font-size: 11px; font-weight: 600; }
+    #coverage-panel .badge-uploaded { color: #1a7a3c; font-size: 11px; font-weight: 600; }
+    #coverage-panel .weather-note { color: #888; font-size: 10px; margin-top: 2px; }
+    #layer-toggle { font-size: 12px; padding: 3px 7px; border: 1px solid #ccc; border-radius: 4px; background: #fff; cursor: pointer; }
+    #csv-upload { font-size: 12px; }
+    #csv-msg { font-size: 11px; color: #c0392b; }
   </style>
 </head>
 <body>
@@ -56,11 +69,22 @@
   <input id="search-input" type="text" placeholder="City name…" autocomplete="off" />
   <button id="search-btn">Search</button>
   <span id="search-msg"></span>
+  <span style="color:#ccc">|</span>
+  <button id="layer-toggle" title="Toggle between demand heatmap and gap layer">Show: Demand</button>
+  <label for="csv-upload" style="font-size:13px;color:#555;">Stations CSV:</label>
+  <input id="csv-upload" type="file" accept=".csv,text/csv" />
+  <span id="csv-msg"></span>
 </div>
 
 <div id="map"></div>
 <div id="provenance">Loading…</div>
 <div id="weather-credit">Weather by Open-Meteo</div>
+<div id="coverage-panel" style="display:none">
+  <div>Coverage</div>
+  <div class="cov-pct" id="cov-pct">—</div>
+  <div id="cov-badge"></div>
+  <div class="weather-note" id="cov-weather-note"></div>
+</div>
 
 <script>
 // ─── presets ────────────────────────────────────────────────────────────────
@@ -216,6 +240,209 @@ const SAMPLE_WEATHER = {
 };
 
 
+// ─── demandModel ────────────────────────────────────────────────────────────
+// Pure function over cached data — no DOM, no fetch. Testable in Node sandbox.
+const demandModel = (() => {
+  const LAMBDA = 600; // meters, dump-stated
+  const ALPHA  = 0.2; // road density weight, dump-stated
+
+  // Type weights keyed by exact Phase-1 type strings (RESOLVED Q3)
+  const W = {
+    'amenity=bus_station':  1.0,
+    'amenity=marketplace':  1.0,
+    'amenity=fuel':         0.8,
+    'shop=supermarket':     0.7,
+    'amenity=university':   0.7,
+    'highway=bus_stop':     0.6,
+    'amenity=hospital':     0.6,
+    'amenity=fast_food':    0.4,
+    'amenity=restaurant':   0.4,
+  };
+  const W_DEFAULT = 0.5;
+
+  // weatherMult: RESOLVED Q4 — max +10%, illustrative only
+  function weatherMult(precipitation) {
+    const p = (typeof precipitation === 'number' && isFinite(precipitation)) ? precipitation : 0;
+    return 1 + Math.min(p * 0.02, 0.1);
+  }
+
+  // buildGrid: tessellate bbox [minLon,minLat,maxLon,maxLat] into 40×40 cells
+  // ponytail: rectangular in degree-space, not equal-area; acceptable at city scale (~0.4° span).
+  // Upgrade path = project to meters if larger bboxes are added.
+  function buildGrid(bbox) {
+    const [minLon, minLat, maxLon, maxLat] = bbox;
+    const N = 40;
+    const dLon = (maxLon - minLon) / N;
+    const dLat = (maxLat - minLat) / N;
+    const cells = [];
+    for (let row = 0; row < N; row++) {
+      for (let col = 0; col < N; col++) {
+        const west  = minLon + col * dLon;
+        const east  = west + dLon;
+        const south = minLat + row * dLat;
+        const north = south + dLat;
+        const centerLng = west + dLon / 2;
+        const centerLat = south + dLat / 2;
+        // ponytail: turf.bboxPolygon is convenience; upgrade = pre-compute once if perf needed.
+        const polygon = turf.bboxPolygon([west, south, east, north]);
+        cells.push({ row, col, centerLng, centerLat, polygon, demand: 0, roadDensity: 0, nearestSiteDist: Infinity, covered: false, gap: 0 });
+      }
+    }
+    return cells;
+  }
+
+  // computeRoadDensity: clip highway ways to each cell, sum lengths, min-max normalize.
+  // ponytail: O(ways × cells) clipping; skip ways whose bbox doesn't overlap cell bbox.
+  // Ceiling: many-way cities (>5k ways) may be slow; upgrade = spatial index (rbush).
+  function computeRoadDensity(cells, roadWays) {
+    if (!roadWays || roadWays.length === 0) return; // leaves roadDensity=0 (fallback)
+    // Precompute cell bboxes for prefilter
+    const cellBboxes = cells.map(c => turf.bbox(c.polygon));
+    // Accumulate total road length (meters) per cell
+    for (const way of roadWays) {
+      if (!way.geometry || way.geometry.coordinates.length < 2) continue;
+      const line = turf.lineString(way.geometry.coordinates);
+      const wayBbox = turf.bbox(line);
+      for (let i = 0; i < cells.length; i++) {
+        const cb = cellBboxes[i];
+        // Prefilter: skip if way bbox doesn't overlap cell bbox
+        if (wayBbox[2] < cb[0] || wayBbox[0] > cb[2] || wayBbox[3] < cb[1] || wayBbox[1] > cb[3]) continue;
+        try {
+          const clipped = turf.bboxClip(line, cb);
+          if (clipped && clipped.geometry && clipped.geometry.coordinates.length > 0) {
+            const coords = clipped.geometry.coordinates;
+            // bboxClip on a LineString may return a MultiLineString or LineString
+            if (clipped.geometry.type === 'LineString' && coords.length >= 2) {
+              cells[i].roadDensity += turf.length(clipped, { units: 'meters' });
+            } else if (clipped.geometry.type === 'MultiLineString') {
+              for (const seg of coords) {
+                if (seg.length >= 2) {
+                  cells[i].roadDensity += turf.length(turf.lineString(seg), { units: 'meters' });
+                }
+              }
+            }
+          }
+        } catch (_) { /* skip malformed geometry */ }
+      }
+    }
+    // Min-max normalize roadDensity 0–1 across cells (RESOLVED Q2)
+    const maxRd = Math.max(...cells.map(c => c.roadDensity));
+    if (maxRd > 0) {
+      for (const c of cells) c.roadDensity = c.roadDensity / maxRd;
+    }
+  }
+
+  // computeDemand: pure function. Mutates cells.demand in place, returns cells.
+  // ponytail: O(cells × pois) = 1600 × up to 800 = 1.28M distance calls, one-time per load.
+  // Upgrade path = spatial bucketing by cell if cities with more POIs are added.
+  function computeDemand(cells, pois, roadWays, precipitation) {
+    computeRoadDensity(cells, roadWays);
+    const mult = weatherMult(precipitation);
+
+    // Compute raw demand per cell
+    for (const cell of cells) {
+      const center = [cell.centerLng, cell.centerLat];
+      let raw = 0;
+      for (const p of pois) {
+        const w = W[p.type] !== undefined ? W[p.type] : W_DEFAULT;
+        const dist = turf.distance(turf.point([p.lon, p.lat]), turf.point(center), { units: 'meters' });
+        raw += w * Math.exp(-dist / LAMBDA);
+      }
+      raw += ALPHA * cell.roadDensity;
+      cell.demand = raw * mult;
+    }
+
+    // Min-max normalize 0–1; guard div-by-zero
+    const maxD = Math.max(...cells.map(c => c.demand));
+    if (maxD > 0) {
+      for (const c of cells) c.demand = c.demand / maxD;
+    }
+    return cells;
+  }
+
+  return { buildGrid, computeDemand, weatherMult, W, LAMBDA, ALPHA };
+})();
+
+
+// ─── coverageModel ──────────────────────────────────────────────────────────
+// Pure function over cached data — no DOM, no fetch. Testable in Node sandbox.
+const coverageModel = (() => {
+  const R = 1500; // service radius meters, dump-stated
+  const TAU = 500; // gap sigmoid steepness meters, RESOLVED Q5
+
+  function sigmoid(x) { return 1 / (1 + Math.exp(-x)); }
+
+  // computeCoverage: pure, mutates cells in place, returns { cells, coveragePct }
+  function computeCoverage(cells, sites) {
+    // sites = [{ lat, lng }]
+    if (!sites || sites.length === 0) {
+      for (const c of cells) {
+        c.nearestSiteDist = Infinity;
+        c.covered = false;
+        c.gap = c.demand * sigmoid((1e9 - R) / TAU); // effectively 1.0
+      }
+      const sumD = cells.reduce((s, c) => s + c.demand, 0);
+      return { cells, coveragePct: 0, sumDemand: sumD };
+    }
+
+    const sitePts = sites.map(s => turf.point([s.lng, s.lat]));
+
+    for (const cell of cells) {
+      const center = turf.point([cell.centerLng, cell.centerLat]);
+      let minDist = Infinity;
+      for (const sp of sitePts) {
+        const d = turf.distance(center, sp, { units: 'meters' });
+        if (d < minDist) minDist = d;
+      }
+      cell.nearestSiteDist = minDist;
+      cell.covered = minDist <= R;
+      cell.gap = cell.demand * sigmoid((minDist - R) / TAU);
+    }
+
+    // Demand-weighted coverage (F-D1)
+    const sumAll      = cells.reduce((s, c) => s + c.demand, 0);
+    const sumCovered  = cells.filter(c => c.covered).reduce((s, c) => s + c.demand, 0);
+    const coveragePct = sumAll > 0 ? (sumCovered / sumAll) * 100 : 0;
+    return { cells, coveragePct, sumDemand: sumAll };
+  }
+
+  // parseCSV: pure — validates and returns { sites, errors }
+  // ponytail: naive split-on-comma; coords/batteries are plain numbers so quoting won't occur.
+  // Upgrade path = a CSV lib if quoted fields appear.
+  function parseCSV(text) {
+    const lines = text.trim().split(/\r?\n/);
+    const sites = [];
+    const errors = [];
+    for (let i = 0; i < lines.length; i++) {
+      const raw = lines[i].trim();
+      if (!raw) continue;
+      const parts = raw.split(',').map(s => s.trim());
+      // Header row: skip if first cell looks like text
+      if (i === 0 && isNaN(parseFloat(parts[0]))) continue;
+      const rowNum = i + 1;
+      const lat = parseFloat(parts[0]);
+      const lng = parseFloat(parts[1]);
+      if (!isFinite(lat) || !isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+        errors.push(`Row ${rowNum}: invalid coordinates`);
+        continue;
+      }
+      let batteries;
+      if (parts[2] !== undefined && parts[2] !== '') {
+        batteries = parseFloat(parts[2]);
+        if (!isFinite(batteries) || batteries < 0) {
+          errors.push(`Row ${rowNum}: batteries must be a non-negative number`);
+          continue;
+        }
+      }
+      sites.push({ lat, lng, batteries });
+    }
+    return { sites, errors };
+  }
+
+  return { computeCoverage, parseCSV, R, TAU, sigmoid };
+})();
+
+
 // ─── dataLayer ──────────────────────────────────────────────────────────────
 const dataLayer = (() => {
   const cache = {}; // session cache keyed by city key (or 'custom')
@@ -280,6 +507,52 @@ out body 800;`;
     }
   }
 
+  function buildRoadsQuery(bboxArr) {
+    const b = bboxArr.join(',');
+    return `[out:json][timeout:30];(way["highway"](${b}););out geom;`;
+  }
+
+  async function tryRoadsOverpass(url, body) {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: 'data=' + encodeURIComponent(body),
+    });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const json = await res.json();
+    // Return ways with geometry as LineString coordinate arrays
+    return json.elements
+      .filter(e => e.type === 'way' && e.geometry && e.geometry.length >= 2)
+      .map(e => ({
+        id: e.id,
+        geometry: {
+          type: 'LineString',
+          // Overpass geometry is [{lat,lon},...]; convert to [lon,lat] for GeoJSON/Turf
+          coordinates: e.geometry.map(pt => [pt.lon, pt.lat]),
+        },
+      }));
+  }
+
+  // fetchRoads: separate cached Overpass query for highway ways.
+  // Never dead-end: on failure sets roadWays=[] so demand reduces to POI term only.
+  // ponytail: roads-term-zero fallback on failure; upgrade = bundle sample roads GeoJSON for offline parity.
+  async function fetchRoads(bbox) {
+    const bboxArr = presets.toOverpassBbox(bbox);
+    const body = buildRoadsQuery(bboxArr);
+    try {
+      const ways = await tryRoadsOverpass(OVERPASS_PRIMARY, body);
+      return { ways, source: 'live' };
+    } catch (e1) {
+      try {
+        const ways = await tryRoadsOverpass(OVERPASS_MIRROR, body);
+        return { ways, source: 'live' };
+      } catch (e2) {
+        // Graceful fallback: roadDensity=0 for all cells; demand still renders from POI term
+        return { ways: [], source: 'fallback' };
+      }
+    }
+  }
+
   async function fetchWeather(centroid) {
     // centroid = [lng, lat] — Open-Meteo expects lat/lon separately
     const lat = centroid[1];
@@ -305,11 +578,12 @@ out body 800;`;
 
   async function load(cacheKey, bbox, centroid) {
     if (cache[cacheKey]) return cache[cacheKey];
-    const [poisResult, weatherResult] = await Promise.all([
+    const [poisResult, weatherResult, roadsResult] = await Promise.all([
       fetchPOIs(bbox),
       fetchWeather(centroid),
+      fetchRoads(bbox),
     ]);
-    const entry = { poisResult, weatherResult, pulledAt: new Date() };
+    const entry = { poisResult, weatherResult, roadsResult, pulledAt: new Date() };
     cache[cacheKey] = entry;
     return entry;
   }
@@ -397,6 +671,151 @@ function renderPOILayer(pois) {
 }
 
 
+// ─── Phase 2 layer state ─────────────────────────────────────────────────────
+// Tracks which layer is visible (demand vs gap) and current sites/badge state.
+const phase2State = {
+  showLayer: 'demand', // 'demand' | 'gap'
+  stationsSource: 'sample', // 'sample' | 'uploaded'
+  currentSites: [],
+};
+
+// Bundled sample stations CSV path — loaded once at startup
+const SAMPLE_STATIONS_URL = 'sample-stations.csv';
+
+function cellsToGeoJSON(cells, prop) {
+  return {
+    type: 'FeatureCollection',
+    features: cells.map(c => ({
+      type: 'Feature',
+      geometry: c.polygon.geometry,
+      properties: { [prop]: c[prop] },
+    })),
+  };
+}
+
+function renderDemandLayer(cells) {
+  const geojson = cellsToGeoJSON(cells, 'demand');
+  if (map.getSource('demand')) {
+    map.getSource('demand').setData(geojson);
+  } else {
+    map.addSource('demand', { type: 'geojson', data: geojson });
+    map.addLayer({
+      id: 'demand',
+      type: 'fill',
+      source: 'demand',
+      paint: {
+        'fill-color': [
+          'interpolate', ['linear'], ['get', 'demand'],
+          0, 'rgba(255,255,200,0)',
+          0.3, 'rgba(255,200,50,0.35)',
+          0.7, 'rgba(255,100,0,0.5)',
+          1, 'rgba(180,0,0,0.65)',
+        ],
+        'fill-outline-color': 'rgba(0,0,0,0)',
+      },
+    }, 'pois'); // insert below POI dots
+  }
+}
+
+function renderGapLayer(cells) {
+  const geojson = cellsToGeoJSON(cells, 'gap');
+  if (map.getSource('gap')) {
+    map.getSource('gap').setData(geojson);
+  } else {
+    map.addSource('gap', { type: 'geojson', data: geojson });
+    map.addLayer({
+      id: 'gap',
+      type: 'fill',
+      source: 'gap',
+      layout: { visibility: 'none' }, // demand shown by default
+      paint: {
+        'fill-color': [
+          'interpolate', ['linear'], ['get', 'gap'],
+          0, 'rgba(200,220,255,0)',
+          0.2, 'rgba(100,150,255,0.35)',
+          0.6, 'rgba(50,50,220,0.5)',
+          1, 'rgba(0,0,140,0.65)',
+        ],
+        'fill-outline-color': 'rgba(0,0,0,0)',
+      },
+    }, 'pois');
+  }
+}
+
+function renderStationsLayer(sites) {
+  const geojson = {
+    type: 'FeatureCollection',
+    features: sites.map(s => ({
+      type: 'Feature',
+      geometry: { type: 'Point', coordinates: [s.lng, s.lat] },
+      properties: { batteries: s.batteries || 0 },
+    })),
+  };
+  if (map.getSource('stations')) {
+    map.getSource('stations').setData(geojson);
+  } else {
+    map.addSource('stations', { type: 'geojson', data: geojson });
+    map.addLayer({
+      id: 'stations',
+      type: 'circle',
+      source: 'stations',
+      paint: {
+        'circle-radius': 8,
+        'circle-color': '#2563eb',
+        'circle-opacity': 0.9,
+        'circle-stroke-width': 2,
+        'circle-stroke-color': '#fff',
+      },
+    });
+  }
+}
+
+function updateCoveragePanel(coveragePct, stationsSource, mult) {
+  const panel  = document.getElementById('coverage-panel');
+  const pctEl  = document.getElementById('cov-pct');
+  const badge  = document.getElementById('cov-badge');
+  const note   = document.getElementById('cov-weather-note');
+  panel.style.display = '';
+  pctEl.textContent = coveragePct.toFixed(1) + '%';
+  if (stationsSource === 'sample') {
+    badge.innerHTML = '<span class="badge-sample">sample data</span>';
+  } else {
+    badge.innerHTML = '<span class="badge-uploaded">uploaded stations</span>';
+  }
+  const multPct = Math.round((mult - 1) * 100);
+  note.textContent = multPct > 0
+    ? `Weather adj: +${multPct}% (illustrative)`
+    : 'Weather adj: none (illustrative)';
+}
+
+// runPhase2: orchestrates demand+coverage for the current result + sites
+// Called after load or after CSV upload; pure models, no refetch.
+function runPhase2(result, bbox, sites, stationsSource) {
+  const pois        = result.poisResult.pois;
+  const roads       = result.roadsResult ? result.roadsResult.ways : [];
+  const precip      = result.weatherResult && result.weatherResult.data &&
+                      result.weatherResult.data.current
+                      ? result.weatherResult.data.current.precipitation
+                      : 0;
+
+  const cells = demandModel.buildGrid(bbox);
+  demandModel.computeDemand(cells, pois, roads, precip);
+
+  const { coveragePct } = coverageModel.computeCoverage(cells, sites);
+
+  renderDemandLayer(cells);
+  renderGapLayer(cells);
+  renderStationsLayer(sites);
+
+  const mult = demandModel.weatherMult(precip);
+  updateCoveragePanel(coveragePct, stationsSource, mult);
+
+  // Sync layer visibility with toggle state
+  if (map.getLayer('demand')) map.setLayoutProperty('demand', 'visibility', phase2State.showLayer === 'demand' ? 'visible' : 'none');
+  if (map.getLayer('gap'))    map.setLayoutProperty('gap',    'visibility', phase2State.showLayer === 'gap'    ? 'visible' : 'none');
+}
+
+
 // ─── uiControls ─────────────────────────────────────────────────────────────
 const uiControls = (() => {
   const selectEl    = document.getElementById('city-select');
@@ -404,17 +823,69 @@ const uiControls = (() => {
   const searchBtn   = document.getElementById('search-btn');
   const searchMsg   = document.getElementById('search-msg');
   const provenanceEl = document.getElementById('provenance');
+  const layerToggle = document.getElementById('layer-toggle');
+  const csvUpload   = document.getElementById('csv-upload');
+  const csvMsg      = document.getElementById('csv-msg');
 
-  function applyResult({ poisResult, weatherResult, pulledAt }, centroid) {
-    renderPOILayer(poisResult.pois);
+  // Shared mutable state for current loaded result + bbox (for CSV recompute)
+  let _lastResult = null;
+  let _lastBbox   = null;
+
+  function applyResult(result, centroid, bbox) {
+    _lastResult = result;
+    _lastBbox   = bbox;
+
+    renderPOILayer(result.poisResult.pois);
     provenance.render(provenanceEl, {
-      pois: poisResult.pois,
-      poisSource: poisResult.source,
-      weatherSource: weatherResult.source,
-      pulledAt,
+      pois: result.poisResult.pois,
+      poisSource: result.poisResult.source,
+      weatherSource: result.weatherResult.source,
+      pulledAt: result.pulledAt,
     });
     map.flyTo({ center: centroid, zoom: 11 });
+
+    // Phase 2: run demand+coverage with current sites on cached data
+    runPhase2(result, bbox, phase2State.currentSites, phase2State.stationsSource);
   }
+
+  // Layer toggle button
+  layerToggle.addEventListener('click', () => {
+    if (phase2State.showLayer === 'demand') {
+      phase2State.showLayer = 'gap';
+      layerToggle.textContent = 'Show: Gap';
+    } else {
+      phase2State.showLayer = 'demand';
+      layerToggle.textContent = 'Show: Demand';
+    }
+    if (map.getLayer('demand')) map.setLayoutProperty('demand', 'visibility', phase2State.showLayer === 'demand' ? 'visible' : 'none');
+    if (map.getLayer('gap'))    map.setLayoutProperty('gap',    'visibility', phase2State.showLayer === 'gap'    ? 'visible' : 'none');
+  });
+
+  // CSV upload handler
+  csvUpload.addEventListener('change', () => {
+    const file = csvUpload.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = e => {
+      const { sites, errors } = coverageModel.parseCSV(e.target.result);
+      if (errors.length > 0) {
+        csvMsg.textContent = errors.join(' | ');
+        return;
+      }
+      if (sites.length === 0) {
+        csvMsg.textContent = 'No valid stations found in file.';
+        return;
+      }
+      csvMsg.textContent = '';
+      phase2State.currentSites   = sites;
+      phase2State.stationsSource = 'uploaded';
+      // Recompute coverage on cached data — no refetch (pure models over cached data)
+      if (_lastResult && _lastBbox) {
+        runPhase2(_lastResult, _lastBbox, phase2State.currentSites, phase2State.stationsSource);
+      }
+    };
+    reader.readAsText(file);
+  });
 
   // Preset dropdown
   selectEl.addEventListener('change', () => {
@@ -423,7 +894,7 @@ const uiControls = (() => {
     searchMsg.textContent = '';
     provenanceEl.textContent = 'Loading…';
     dataLayer.debouncedLoad(key, city.bbox, city.centroid, result => {
-      applyResult(result, city.centroid);
+      applyResult(result, city.centroid, city.bbox);
     });
   });
 
@@ -475,7 +946,7 @@ const uiControls = (() => {
       // Use a cache key based on the display name so re-searching same city hits cache
       const cacheKey = 'search:' + r.display_name;
       dataLayer.debouncedLoad(cacheKey, bbox, centroid, result => {
-        applyResult(result, centroid);
+        applyResult(result, centroid, bbox);
       });
     } catch (err) {
       searchMsg.textContent = 'Search failed. Check your connection.';
@@ -494,15 +965,32 @@ const uiControls = (() => {
 map.on('load', () => {
   const key  = 'nairobi';
   const city = presets.cities[key];
-  dataLayer.debouncedLoad(key, city.bbox, city.centroid, result => {
-    renderPOILayer(result.poisResult.pois);
-    provenance.render(document.getElementById('provenance'), {
-      pois: result.poisResult.pois,
-      poisSource: result.poisResult.source,
-      weatherSource: result.weatherResult.source,
-      pulledAt: result.pulledAt,
+
+  // Load bundled sample stations CSV, then kick off full load.
+  // ponytail: fetch of local file; falls back to empty sites array on error so app never dead-ends.
+  fetch(SAMPLE_STATIONS_URL)
+    .then(r => r.text())
+    .then(text => {
+      const { sites } = coverageModel.parseCSV(text);
+      phase2State.currentSites   = sites;
+      phase2State.stationsSource = 'sample';
+    })
+    .catch(() => {
+      phase2State.currentSites   = [];
+      phase2State.stationsSource = 'sample';
+    })
+    .finally(() => {
+      dataLayer.debouncedLoad(key, city.bbox, city.centroid, result => {
+        renderPOILayer(result.poisResult.pois);
+        provenance.render(document.getElementById('provenance'), {
+          pois: result.poisResult.pois,
+          poisSource: result.poisResult.source,
+          weatherSource: result.weatherResult.source,
+          pulledAt: result.pulledAt,
+        });
+        runPhase2(result, city.bbox, phase2State.currentSites, phase2State.stationsSource);
+      });
     });
-  });
 });
 
 
@@ -535,7 +1023,45 @@ if (new URLSearchParams(location.search).get('selftest') === '1') {
     }
     passed++;
 
-    console.log(`%c[SpiroPulse selftest] PASS — ${passed}/2 checks passed`, 'color:green;font-weight:bold');
+    // ── Phase 2 self-checks ────────────────────────────────────────────────
+
+    // 3. weatherMult: precipitation=0 → 1.0; precipitation=5 → 1+clamp(0.1,0,0.1)=1.1; cap at 1.1
+    {
+      const wm = demandModel.weatherMult;
+      const m0 = wm(0);
+      const m5 = wm(5);
+      const mBig = wm(100);
+      console.assert(m0 === 1, 'weatherMult(0) should be 1, got ' + m0);
+      console.assert(Math.abs(m5 - 1.1) < 1e-9, 'weatherMult(5) should be 1.1, got ' + m5);
+      console.assert(Math.abs(mBig - 1.1) < 1e-9, 'weatherMult(100) capped at 1.1, got ' + mBig);
+      if (m0 !== 1 || Math.abs(m5 - 1.1) >= 1e-9 || Math.abs(mBig - 1.1) >= 1e-9) {
+        throw new Error('SELFTEST FAIL: weatherMult wrong');
+      }
+    }
+    passed++;
+
+    // 4. gap sigmoid: at nearestSiteDist=R, arg=0 → sigmoid=0.5
+    {
+      const sig = coverageModel.sigmoid;
+      const s0 = sig(0);
+      console.assert(Math.abs(s0 - 0.5) < 1e-9, 'sigmoid(0) should be 0.5, got ' + s0);
+      if (Math.abs(s0 - 0.5) >= 1e-9) throw new Error('SELFTEST FAIL: sigmoid(0) != 0.5');
+    }
+    passed++;
+
+    // 5. CSV parseCSV: valid row accepted, bad lat rejected
+    {
+      const { sites: s1, errors: e1 } = coverageModel.parseCSV('lat,lng\n-1.28,36.82');
+      console.assert(s1.length === 1 && e1.length === 0, 'valid CSV row accepted');
+      const { sites: s2, errors: e2 } = coverageModel.parseCSV('200,36.82');
+      console.assert(s2.length === 0 && e2.length === 1, 'lat=200 rejected');
+      if (s1.length !== 1 || e1.length !== 0 || s2.length !== 0 || e2.length !== 1) {
+        throw new Error('SELFTEST FAIL: CSV parseCSV wrong');
+      }
+    }
+    passed++;
+
+    console.log(`%c[SpiroPulse selftest] PASS — ${passed}/5 checks passed`, 'color:green;font-weight:bold');
   })();
 }
 </script>

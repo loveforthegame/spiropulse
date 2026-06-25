@@ -1,53 +1,36 @@
-# Changes — Phase 1: data-layer-on-map
+# Phase 2 changes
 
 ## Files changed
-- `index.html` — new file, entire Phase 1 app.
 
-## What each module does
+### `index.html` (extended)
+- Added `<script src>` for Turf.js @7.1.0 CDN (pinned)
+- Added CSS for `#coverage-panel`, `.badge-sample`, `.badge-uploaded`, `.weather-note`, `#layer-toggle`, `#csv-upload`, `#csv-msg`
+- Added toolbar controls: layer toggle button, CSV file input, csv-msg span
+- Added `#coverage-panel` DOM element (top-right, hidden until Phase 2 data loads)
+- Added `demandModel` IIFE (pure): `buildGrid` (40×40), `computeDemand` (POI decay + road density + weather mult), `computeRoadDensity` (Turf bboxClip per cell, min-max normalized), `weatherMult` (clamp precip×0.02, 0, 0.1)
+- Added `coverageModel` IIFE (pure): `computeCoverage` (nearest-site distance, demand-weighted coverage%, gap sigmoid), `parseCSV` (validation at trust boundary)
+- Extended `dataLayer.load` to also fetch roads via `fetchRoads` (primary→mirror→`ways:[]` fallback, never dead-ends)
+- Added `phase2State` (mutable shared: showLayer, stationsSource, currentSites)
+- Added render helpers: `cellsToGeoJSON`, `renderDemandLayer`, `renderGapLayer`, `renderStationsLayer`, `updateCoveragePanel`
+- Added `runPhase2` orchestrator (pure models, no fetch)
+- Extended `uiControls.applyResult` signature to accept `bbox`; wires `runPhase2` after each load; added layer toggle and CSV upload handlers
+- Updated initial `map.on('load')` to fetch `sample-stations.csv` → then `debouncedLoad` → `runPhase2`
+- Extended `?selftest=1` block: 3 new checks (weatherMult, sigmoid(0)=0.5, parseCSV validation), total 5/5
 
-**presets**
-Holds the 6 preset cities with canonical `bbox:[minLon,minLat,maxLon,maxLat]` and `centroid:[lng,lat]`. Exposes `toOverpassBbox(bbox)` which returns `[south,west,north,east]` (Overpass order). Load-bearing conversion — pinned by the self-check.
+### `sample-stations.csv` (new)
+6 Nairobi stations within bbox `[36.65,-1.40,37.05,-1.16]` — lat,lng,batteries format. Placed so coverage is partial (not 0%, not ~100%).
 
-**dataLayer**
-Session cache (plain object), two-tier Overpass fallback (primary → mirror → bundled sample), independent Open-Meteo fetch with its own sample fallback. A 400ms trailing debounce wraps the load trigger. Returns `{ poisResult, weatherResult, pulledAt }`. Each result carries a `source` flag (`'live'` or `'sample'`) so the badge can label it correctly.
+### `test_phase2.js` (new)
+101 assertions: weatherMult, buildGrid, demand decay+normalization, alpha/W weights, zero-demand guard, coverage (R=1500m), gap sigmoid (TAU=500m), zero-sites guard, CSV parseCSV (9 cases), static source sweep (35 checks).
 
-**provenance**
-Pure `confidenceLevel(count)` (high/medium/low thresholds from spec). `render()` writes the badge string in the exact format from spec: `{N} places · OpenStreetMap[· cached sample] · pulled HH:MM`, weather source line, and confidence with count.
+## Riskiest / least-obvious parts for the tester
 
-**uiControls**
-Preset `<select>` (6 cities, Nairobi default). Nominatim search input + button with a 400ms debounce on typing and a ≤1 req/s throttle on the actual fetch. Converts Nominatim's `boundingbox` `[minLat,maxLat,minLon,maxLon]` to canonical form. Non-blocking error messages on Nominatim failure.
+1. **Roads Overpass `out geom` fallback path**: the `fetchRoads` fallback returns `{ ways: [], source: 'fallback' }` which causes `computeRoadDensity` to return immediately (no-op), leaving `roadDensity=0` on all cells. Demand still renders from POI term alone. Verify this path doesn't NaN or blank the heatmap.
 
-**map init**
-MapLibre GL JS 4.7.1 (pinned), OpenFreeMap positron style, Nairobi center at zoom 11. POIs rendered as a `circle` layer on a GeoJSON source. `AttributionControl` enabled for © OpenFreeMap / © OpenMapTiles / © OpenStreetMap. Separate `#weather-credit` element shows "Weather by Open-Meteo".
+2. **`bboxClip` on LineString returns MultiLineString in Turf v7**: `turf.bboxClip` on a LineString can return either a LineString or MultiLineString depending on how many segments are clipped. The code handles both types. The test suite stubs `bboxClip` to return null (roads array is empty in tests), so the actual Turf behaviour at runtime is not exercised by unit tests. An integration test with a real roads payload would be valuable.
 
-**self-check** (`?selftest=1`)
-Asserts `toOverpassBbox` element ordering and all 5 `confidenceLevel` boundary cases. Throws on failure, logs a green PASS on success.
+3. **City switch race condition**: `_lastResult` and `_lastBbox` in `uiControls` are set on every `applyResult` call. If two cities load concurrently (fast typing in Nominatim search), the last one to resolve wins. Phase 1 already debounces; the stale-response risk is the same as Phase 1. No new regression introduced.
 
-**Bundled Nairobi sample**
-110 POIs inlined as a JS const. Spread across all 9 demand-driver types. Enough for `confidenceLevel` to return `'medium'` (100 <= 110 < 300).
+4. **`sample-stations.csv` fetch from local file**: Works when served via HTTP (e.g. `npx serve`). Fails with `fetch` when opened as `file://` due to CORS. The fallback in `map.on('load')` handles the error gracefully (empty sites array, coverage=0). Worth noting in QA.
 
-## Riskiest / least-obvious parts
-
-1. **Overpass bbox ordering** — Overpass expects `south,west,north,east` (lat-first), but canonical storage and MapLibre both use lon-first. `toOverpassBbox` is the single conversion point. If this is swapped, all queries return zero results silently. The self-check asserts each element individually.
-
-2. **Nominatim `boundingbox` format** — Nominatim returns the array as `[minLat,maxLat,minLon,maxLon]` (not the same as canonical). The conversion in `uiControls` must map indices `[2,0,3,1]` to get canonical `[minLon,minLat,maxLon,maxLat]`. Easy to get wrong.
-
-3. **Debounce + throttle interaction** — There are two separate rate controls: a 400ms debounce on user input (so rapid typing doesn't fire multiple searches) and a ≤1 req/s throttle inside `nominatimSearch` (so if debounce fires twice quickly, the second request still waits). These are separate concerns and must both be present.
-
-4. **Cache key for Nominatim searches** — Preset cities use their short key (`'nairobi'`), Nominatim results use `'search:' + display_name`. This means re-searching the same city string hits cache but a slightly different query (e.g. spelling variant) creates a new cache entry. Acceptable for Phase 1.
-
-5. **MapLibre source add/update guard** — `renderPOILayer` checks `map.getSource('pois')` before `addSource` to avoid the "source already exists" error on re-renders.
-
-## How to run/verify locally
-
-```
-npx serve . -l 5000
-```
-Then open `http://localhost:5000` in a browser.
-
-- Normal load: Nairobi tiles + POIs should appear within a few seconds.
-- Self-check: `http://localhost:5000?selftest=1` — open DevTools console, should see green PASS line.
-- Fallback: throttle the network to offline in DevTools Network tab, reload — badge should show "cached sample", map should still render the 110 bundled POIs.
-- Preset switch: select Lagos — map recenters, new POIs load (or sample on network failure).
-- Nominatim search: type "Kampala" and press Search — map should fly to Kampala.
-- Re-select: switch back to Nairobi — instant re-render from cache, no network call (verify in DevTools Network tab).
+5. **`test_phase1.js` check for `tessellat` absent**: Phase 1's static sweep checked that `tessellat` (a Phase 2+ indicator) was absent. Phase 2 now legitimately adds a `// buildGrid: tessellate bbox` comment, so that one assert in `test_phase1.js` will fail. This is expected — the Phase 1 test was a forward-scope guard that's been superseded. The tester should note this as a known Phase 1 test incompatibility, not a regression.
