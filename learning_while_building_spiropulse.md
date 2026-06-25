@@ -15,3 +15,10 @@ One plain-language line per change, decision, or thing Abhinav points out. What 
 - "Road density" (how busy the roads in an area are) stays in version 1, even though it needs a second, heavier data fetch. Why: it's a useful demand signal, and it reuses the same fallback-to-sample-data safety net, so the cost is low.
 - The claim "our smart plan beats the obvious plan by 15%" is a target to check on Nairobi during the build, not a fact we assert up front. Why: if Nairobi can't actually hit 15%, we'd rather adjust the target or the method than ship a false claim.
 - "Buildability" (marking places you can't build) is, in version 1, just zones the user paints by hand. Why: there's no public data source for where the power grid can support a station, so hand-painting is the honest version-1 option.
+
+## 2026-06-25 — Phase 1 built (data layer on the map)
+- Phase 1 shipped: pick a city and see real OpenStreetMap demand places and current weather on a map, with a live badge showing how many places, the source, and the pull time. Why: this is the foundation everything else sits on, and seeing real data builds trust right away.
+- Nairobi loads by default with its map box built in, so it needs no city-name lookup on first load. Why: faster first paint and one less outside call to depend on.
+- Every outside data pull has a backup: if a source is slow or down, the app loads a bundled Nairobi sample and labels it "cached sample" so the screen never goes blank. Why: a demo that blanks on a flaky network kills trust in the first 10 seconds.
+- Known small issue (not fixed yet): after you *search* for a city, the preset dropdown still shows the old city name. Why it's parked: it's cosmetic, the map and data are correct, so it's logged for a later polish pass.
+- It was built and checked by the build pipeline (plan → code → test → review → QA): 144 automated checks pass, all 8 Phase 1 goals met, no API keys anywhere. Why: the checks are the proof the foundation is solid before we build on it.

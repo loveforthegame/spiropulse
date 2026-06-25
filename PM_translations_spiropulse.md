@@ -15,6 +15,9 @@ Plain-English, one line each. What the tech does, no jargon dump.
 7. **See it** — a 2D work map + a scorecard (the headline: extra swap availability gained per $1,000). Optional 3D globe for presentation.
 8. **Optional AI summary** — a one-paragraph plain-English readout; works without an AI key via rule-based text.
 
+## Built so far
+- **Phase 1 — data layer on the map (done).** Pick a city, see real OpenStreetMap demand places + current weather on a free map, with a live "N places · source · pulled HH:MM" badge and a high/medium/low data-confidence read. Four public, keyless sources do the work: OpenFreeMap (map tiles), Overpass/OpenStreetMap (the demand places), Open-Meteo (weather), Nominatim (city-name search; presets skip it). If any source fails, a bundled Nairobi sample loads labeled "cached sample" so it never blanks.
+
 ## The key number (North Star)
 - "Swap availability gained per $1,000." Anchored to a city-wide daily swap volume assumption so it's a real number, and deduped so overlapping stations don't double-count.
 

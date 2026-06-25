@@ -1,0 +1,543 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SpiroPulse</title>
+  <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" />
+  <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: system-ui, sans-serif; display: flex; flex-direction: column; height: 100vh; background: #f5f5f5; }
+    #toolbar {
+      display: flex; align-items: center; gap: 8px; padding: 8px 12px;
+      background: #fff; border-bottom: 1px solid #ddd; flex-shrink: 0; flex-wrap: wrap;
+    }
+    #toolbar label { font-size: 13px; color: #555; }
+    #city-select { font-size: 13px; padding: 4px 6px; border: 1px solid #ccc; border-radius: 4px; }
+    #search-input {
+      font-size: 13px; padding: 4px 8px; border: 1px solid #ccc; border-radius: 4px; width: 180px;
+    }
+    #search-btn {
+      font-size: 13px; padding: 4px 10px; border: 1px solid #888; border-radius: 4px;
+      background: #fff; cursor: pointer;
+    }
+    #search-btn:hover { background: #f0f0f0; }
+    #search-msg { font-size: 12px; color: #c0392b; }
+    #map { flex: 1; }
+    #provenance {
+      position: absolute; bottom: 28px; left: 10px; z-index: 10;
+      background: rgba(255,255,255,0.92); border: 1px solid #ccc; border-radius: 6px;
+      padding: 7px 11px; font-size: 12px; color: #333; max-width: 320px; line-height: 1.5;
+      pointer-events: none;
+    }
+    #provenance .conf-high   { color: #1a7a3c; font-weight: 600; }
+    #provenance .conf-medium { color: #b5770d; font-weight: 600; }
+    #provenance .conf-low    { color: #c0392b; font-weight: 600; }
+    #weather-credit {
+      position: absolute; bottom: 6px; right: 10px; z-index: 10;
+      font-size: 11px; color: #666; pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+
+<div id="toolbar">
+  <label for="city-select">City:</label>
+  <select id="city-select">
+    <option value="nairobi" selected>Nairobi</option>
+    <option value="lagos">Lagos</option>
+    <option value="kampala">Kampala</option>
+    <option value="kigali">Kigali</option>
+    <option value="accra">Accra</option>
+    <option value="dar">Dar es Salaam</option>
+  </select>
+  <label for="search-input">or search:</label>
+  <input id="search-input" type="text" placeholder="City name…" autocomplete="off" />
+  <button id="search-btn">Search</button>
+  <span id="search-msg"></span>
+</div>
+
+<div id="map"></div>
+<div id="provenance">Loading…</div>
+<div id="weather-credit">Weather by Open-Meteo</div>
+
+<script>
+// ─── presets ────────────────────────────────────────────────────────────────
+// Canonical: bbox [minLon,minLat,maxLon,maxLat], centroid [lng,lat]
+// Values from dump §1 — do not alter.
+const presets = (() => {
+  const cities = {
+    nairobi: { name: 'Nairobi',       bbox: [36.65, -1.40, 37.05, -1.16], centroid: [36.817, -1.286] },
+    lagos:   { name: 'Lagos',         bbox: [3.10,   6.35,  3.65,  6.70], centroid: [3.379,   6.524] },
+    kampala: { name: 'Kampala',       bbox: [32.45,  0.20, 32.72,  0.45], centroid: [32.582,  0.347] },
+    kigali:  { name: 'Kigali',        bbox: [29.95, -2.05, 30.20, -1.85], centroid: [30.059, -1.949] },
+    accra:   { name: 'Accra',         bbox: [-0.35,  5.45,  0.05,  5.75], centroid: [-0.187,  5.603] },
+    dar:     { name: 'Dar es Salaam', bbox: [39.10, -6.95, 39.40, -6.65], centroid: [39.208, -6.792] },
+  };
+
+  // toOverpassBbox: canonical [minLon,minLat,maxLon,maxLat] → Overpass order [south,west,north,east]
+  // Load-bearing: Overpass wants lat first. Self-check asserts element ordering.
+  function toOverpassBbox(bbox) {
+    // bbox = [minLon, minLat, maxLon, maxLat]
+    // Overpass south,west,north,east = minLat,minLon,maxLat,maxLon
+    return [bbox[1], bbox[0], bbox[3], bbox[2]];
+  }
+
+  return { cities, toOverpassBbox };
+})();
+
+
+// ─── bundled sample data (Nairobi) ──────────────────────────────────────────
+// ponytail: single-city sample reused for all cities on fallback.
+// Ceiling: non-Nairobi cities show Nairobi POI coordinates on fallback.
+// Upgrade: bundle per-city sample arrays (one entry per city) when offline-UX matters.
+const SAMPLE_POIS = [
+  { id: 1, lat: -1.2833, lon: 36.8172, type: 'amenity=marketplace' },
+  { id: 2, lat: -1.2912, lon: 36.8234, type: 'amenity=fuel' },
+  { id: 3, lat: -1.2760, lon: 36.8100, type: 'amenity=bus_station' },
+  { id: 4, lat: -1.3010, lon: 36.7980, type: 'amenity=fast_food' },
+  { id: 5, lat: -1.2650, lon: 36.8050, type: 'amenity=restaurant' },
+  { id: 6, lat: -1.3100, lon: 36.8300, type: 'amenity=hospital' },
+  { id: 7, lat: -1.2580, lon: 36.8200, type: 'amenity=university' },
+  { id: 8, lat: -1.2870, lon: 36.8150, type: 'highway=bus_stop' },
+  { id: 9, lat: -1.2720, lon: 36.8090, type: 'shop=supermarket' },
+  { id: 10, lat: -1.2900, lon: 36.8050, type: 'amenity=marketplace' },
+  { id: 11, lat: -1.3050, lon: 36.7950, type: 'amenity=fuel' },
+  { id: 12, lat: -1.2700, lon: 36.8300, type: 'amenity=bus_station' },
+  { id: 13, lat: -1.2820, lon: 36.7880, type: 'amenity=fast_food' },
+  { id: 14, lat: -1.2600, lon: 36.8450, type: 'amenity=restaurant' },
+  { id: 15, lat: -1.3200, lon: 36.8100, type: 'amenity=hospital' },
+  { id: 16, lat: -1.2480, lon: 36.8250, type: 'amenity=university' },
+  { id: 17, lat: -1.2750, lon: 36.8200, type: 'highway=bus_stop' },
+  { id: 18, lat: -1.2950, lon: 36.8380, type: 'shop=supermarket' },
+  { id: 19, lat: -1.3080, lon: 36.8220, type: 'amenity=marketplace' },
+  { id: 20, lat: -1.2680, lon: 36.7980, type: 'amenity=fuel' },
+  { id: 21, lat: -1.2840, lon: 36.8350, type: 'amenity=bus_station' },
+  { id: 22, lat: -1.2980, lon: 36.8120, type: 'amenity=fast_food' },
+  { id: 23, lat: -1.3130, lon: 36.8280, type: 'amenity=restaurant' },
+  { id: 24, lat: -1.2550, lon: 36.8160, type: 'amenity=hospital' },
+  { id: 25, lat: -1.2890, lon: 36.8060, type: 'amenity=university' },
+  { id: 26, lat: -1.3000, lon: 36.8400, type: 'highway=bus_stop' },
+  { id: 27, lat: -1.2760, lon: 36.8320, type: 'shop=supermarket' },
+  { id: 28, lat: -1.2630, lon: 36.8130, type: 'amenity=marketplace' },
+  { id: 29, lat: -1.2800, lon: 36.7920, type: 'amenity=fuel' },
+  { id: 30, lat: -1.3180, lon: 36.8050, type: 'amenity=bus_station' },
+  { id: 31, lat: -1.2710, lon: 36.8420, type: 'amenity=fast_food' },
+  { id: 32, lat: -1.2860, lon: 36.8250, type: 'amenity=restaurant' },
+  { id: 33, lat: -1.2940, lon: 36.8180, type: 'amenity=hospital' },
+  { id: 34, lat: -1.2500, lon: 36.8080, type: 'amenity=university' },
+  { id: 35, lat: -1.3060, lon: 36.8330, type: 'highway=bus_stop' },
+  { id: 36, lat: -1.2780, lon: 36.8000, type: 'shop=supermarket' },
+  { id: 37, lat: -1.2920, lon: 36.8260, type: 'amenity=marketplace' },
+  { id: 38, lat: -1.2660, lon: 36.8140, type: 'amenity=fuel' },
+  { id: 39, lat: -1.3020, lon: 36.8370, type: 'amenity=bus_station' },
+  { id: 40, lat: -1.2870, lon: 36.8110, type: 'amenity=fast_food' },
+  { id: 41, lat: -1.2540, lon: 36.8290, type: 'amenity=restaurant' },
+  { id: 42, lat: -1.3150, lon: 36.8200, type: 'amenity=hospital' },
+  { id: 43, lat: -1.2690, lon: 36.8040, type: 'amenity=university' },
+  { id: 44, lat: -1.2810, lon: 36.8360, type: 'highway=bus_stop' },
+  { id: 45, lat: -1.2960, lon: 36.8130, type: 'shop=supermarket' },
+  { id: 46, lat: -1.3090, lon: 36.7960, type: 'amenity=marketplace' },
+  { id: 47, lat: -1.2640, lon: 36.8440, type: 'amenity=fuel' },
+  { id: 48, lat: -1.2730, lon: 36.8170, type: 'amenity=bus_station' },
+  { id: 49, lat: -1.2880, lon: 36.8290, type: 'amenity=fast_food' },
+  { id: 50, lat: -1.3020, lon: 36.8010, type: 'amenity=restaurant' },
+  { id: 51, lat: -1.2570, lon: 36.8220, type: 'amenity=hospital' },
+  { id: 52, lat: -1.3110, lon: 36.8340, type: 'amenity=university' },
+  { id: 53, lat: -1.2740, lon: 36.8060, type: 'highway=bus_stop' },
+  { id: 54, lat: -1.2830, lon: 36.8180, type: 'shop=supermarket' },
+  { id: 55, lat: -1.2990, lon: 36.8410, type: 'amenity=marketplace' },
+  { id: 56, lat: -1.3040, lon: 36.8270, type: 'amenity=fuel' },
+  { id: 57, lat: -1.2620, lon: 36.8030, type: 'amenity=bus_station' },
+  { id: 58, lat: -1.2850, lon: 36.8390, type: 'amenity=fast_food' },
+  { id: 59, lat: -1.2770, lon: 36.8240, type: 'amenity=restaurant' },
+  { id: 60, lat: -1.3160, lon: 36.8080, type: 'amenity=hospital' },
+  { id: 61, lat: -1.2510, lon: 36.8310, type: 'amenity=university' },
+  { id: 62, lat: -1.2970, lon: 36.8150, type: 'highway=bus_stop' },
+  { id: 63, lat: -1.2690, lon: 36.8430, type: 'shop=supermarket' },
+  { id: 64, lat: -1.3070, lon: 36.8190, type: 'amenity=marketplace' },
+  { id: 65, lat: -1.2750, lon: 36.7900, type: 'amenity=fuel' },
+  { id: 66, lat: -1.2900, lon: 36.8320, type: 'amenity=bus_station' },
+  { id: 67, lat: -1.2810, lon: 36.8070, type: 'amenity=fast_food' },
+  { id: 68, lat: -1.3130, lon: 36.8360, type: 'amenity=restaurant' },
+  { id: 69, lat: -1.2560, lon: 36.8110, type: 'amenity=hospital' },
+  { id: 70, lat: -1.2680, lon: 36.8260, type: 'amenity=university' },
+  { id: 71, lat: -1.2940, lon: 36.8020, type: 'highway=bus_stop' },
+  { id: 72, lat: -1.3010, lon: 36.8380, type: 'shop=supermarket' },
+  { id: 73, lat: -1.2650, lon: 36.8140, type: 'amenity=marketplace' },
+  { id: 74, lat: -1.2800, lon: 36.8300, type: 'amenity=fuel' },
+  { id: 75, lat: -1.2920, lon: 36.8210, type: 'amenity=bus_station' },
+  { id: 76, lat: -1.3080, lon: 36.7970, type: 'amenity=fast_food' },
+  { id: 77, lat: -1.2590, lon: 36.8400, type: 'amenity=restaurant' },
+  { id: 78, lat: -1.2860, lon: 36.8080, type: 'amenity=hospital' },
+  { id: 79, lat: -1.2720, lon: 36.8340, type: 'amenity=university' },
+  { id: 80, lat: -1.3000, lon: 36.8160, type: 'highway=bus_stop' },
+  { id: 81, lat: -1.2700, lon: 36.8050, type: 'shop=supermarket' },
+  { id: 82, lat: -1.2840, lon: 36.8230, type: 'amenity=marketplace' },
+  { id: 83, lat: -1.2960, lon: 36.7940, type: 'amenity=fuel' },
+  { id: 84, lat: -1.3100, lon: 36.8350, type: 'amenity=bus_station' },
+  { id: 85, lat: -1.2620, lon: 36.8120, type: 'amenity=fast_food' },
+  { id: 86, lat: -1.2780, lon: 36.8460, type: 'amenity=restaurant' },
+  { id: 87, lat: -1.2910, lon: 36.8190, type: 'amenity=hospital' },
+  { id: 88, lat: -1.2530, lon: 36.8020, type: 'amenity=university' },
+  { id: 89, lat: -1.3050, lon: 36.8280, type: 'highway=bus_stop' },
+  { id: 90, lat: -1.2750, lon: 36.8130, type: 'shop=supermarket' },
+  { id: 91, lat: -1.2870, lon: 36.8370, type: 'amenity=marketplace' },
+  { id: 92, lat: -1.2980, lon: 36.8240, type: 'amenity=fuel' },
+  { id: 93, lat: -1.3140, lon: 36.8100, type: 'amenity=bus_station' },
+  { id: 94, lat: -1.2660, lon: 36.8010, type: 'amenity=fast_food' },
+  { id: 95, lat: -1.2820, lon: 36.8420, type: 'amenity=restaurant' },
+  { id: 96, lat: -1.2900, lon: 36.8160, type: 'amenity=hospital' },
+  { id: 97, lat: -1.2580, lon: 36.8310, type: 'amenity=university' },
+  { id: 98, lat: -1.2730, lon: 36.8090, type: 'highway=bus_stop' },
+  { id: 99, lat: -1.3020, lon: 36.8200, type: 'shop=supermarket' },
+  { id: 100, lat: -1.2680, lon: 36.8270, type: 'amenity=marketplace' },
+  { id: 101, lat: -1.2850, lon: 36.8050, type: 'amenity=fuel' },
+  { id: 102, lat: -1.3060, lon: 36.8330, type: 'amenity=bus_station' },
+  { id: 103, lat: -1.2770, lon: 36.7960, type: 'amenity=fast_food' },
+  { id: 104, lat: -1.2640, lon: 36.8180, type: 'amenity=restaurant' },
+  { id: 105, lat: -1.2910, lon: 36.8360, type: 'amenity=hospital' },
+  { id: 106, lat: -1.3190, lon: 36.8130, type: 'amenity=university' },
+  { id: 107, lat: -1.2560, lon: 36.8240, type: 'highway=bus_stop' },
+  { id: 108, lat: -1.2800, lon: 36.8410, type: 'shop=supermarket' },
+  { id: 109, lat: -1.2950, lon: 36.8070, type: 'amenity=marketplace' },
+  { id: 110, lat: -1.3100, lon: 36.8290, type: 'amenity=fuel' },
+];
+
+const SAMPLE_WEATHER = {
+  current: {
+    temperature_2m: 22.4,
+    precipitation: 0.0,
+    weather_code: 1,
+    wind_speed_10m: 12.5,
+  },
+  source: 'sample',
+};
+
+
+// ─── dataLayer ──────────────────────────────────────────────────────────────
+const dataLayer = (() => {
+  const cache = {}; // session cache keyed by city key (or 'custom')
+
+  const OVERPASS_PRIMARY = 'https://overpass-api.de/api/interpreter';
+  const OVERPASS_MIRROR  = 'https://overpass.kumi.systems/api/interpreter';
+
+  function buildOverpassQuery(bboxArr) {
+    // bboxArr = [south, west, north, east] (Overpass order)
+    const b = bboxArr.join(',');
+    return `[out:json][timeout:25];
+(
+  node["amenity"="marketplace"](${b});
+  node["amenity"="fuel"](${b});
+  node["amenity"="bus_station"](${b});
+  node["amenity"="fast_food"](${b});
+  node["amenity"="restaurant"](${b});
+  node["amenity"="hospital"](${b});
+  node["amenity"="university"](${b});
+  node["highway"="bus_stop"](${b});
+  node["shop"="supermarket"](${b});
+);
+out body 800;`;
+  }
+
+  async function tryOverpass(url, body) {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: 'data=' + encodeURIComponent(body),
+    });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const json = await res.json();
+    return json.elements
+      .filter(e => e.type === 'node')
+      .map(e => {
+        // Determine the matched tag type
+        const tags = e.tags || {};
+        let type = 'unknown';
+        if (tags.amenity)   type = 'amenity=' + tags.amenity;
+        else if (tags.highway) type = 'highway=' + tags.highway;
+        else if (tags.shop)    type = 'shop=' + tags.shop;
+        return { id: e.id, lat: e.lat, lon: e.lon, type };
+      });
+  }
+
+  async function fetchPOIs(bbox) {
+    // bbox is canonical [minLon,minLat,maxLon,maxLat]
+    const bboxArr = presets.toOverpassBbox(bbox);
+    const body = buildOverpassQuery(bboxArr);
+
+    try {
+      const pois = await tryOverpass(OVERPASS_PRIMARY, body);
+      return { pois, source: 'live' };
+    } catch (e1) {
+      try {
+        const pois = await tryOverpass(OVERPASS_MIRROR, body);
+        return { pois, source: 'live' };
+      } catch (e2) {
+        return { pois: SAMPLE_POIS, source: 'sample' };
+      }
+    }
+  }
+
+  async function fetchWeather(centroid) {
+    // centroid = [lng, lat] — Open-Meteo expects lat/lon separately
+    const lat = centroid[1];
+    const lon = centroid[0];
+    const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,precipitation,weather_code,wind_speed_10m`;
+    try {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const json = await res.json();
+      return { data: json, source: 'live' };
+    } catch (_) {
+      return { data: SAMPLE_WEATHER, source: 'sample' };
+    }
+  }
+
+  function debounce(fn, ms) {
+    let t;
+    return function (...args) {
+      clearTimeout(t);
+      t = setTimeout(() => fn.apply(this, args), ms);
+    };
+  }
+
+  async function load(cacheKey, bbox, centroid) {
+    if (cache[cacheKey]) return cache[cacheKey];
+    const [poisResult, weatherResult] = await Promise.all([
+      fetchPOIs(bbox),
+      fetchWeather(centroid),
+    ]);
+    const entry = { poisResult, weatherResult, pulledAt: new Date() };
+    cache[cacheKey] = entry;
+    return entry;
+  }
+
+  // ponytail: debounce at 400ms per spec; trailing only.
+  const debouncedLoad = debounce(async function (cacheKey, bbox, centroid, callback) {
+    const result = await load(cacheKey, bbox, centroid);
+    callback(result);
+  }, 400);
+
+  return { debouncedLoad, debounce };
+})();
+
+
+// ─── provenance ─────────────────────────────────────────────────────────────
+const provenance = (() => {
+  function confidenceLevel(count) {
+    if (count >= 300) return 'high';
+    if (count >= 100) return 'medium';
+    return 'low';
+  }
+
+  function padTwo(n) { return String(n).padStart(2, '0'); }
+
+  function render(el, { pois, poisSource, weatherSource, pulledAt }) {
+    const count   = pois.length;
+    const HH      = padTwo(pulledAt.getHours());
+    const MM      = padTwo(pulledAt.getMinutes());
+    const conf    = confidenceLevel(count);
+    const srcLabel = poisSource === 'sample' ? ' · cached sample' : '';
+    const wLabel   = weatherSource === 'sample' ? 'Weather by Open-Meteo · cached sample' : 'Weather by Open-Meteo';
+
+    el.innerHTML = `
+      <div>${count} places · OpenStreetMap${srcLabel} · pulled ${HH}:${MM}</div>
+      <div>${wLabel}</div>
+      <div>Confidence: <span class="conf-${conf}">${conf} (${count} places)</span></div>
+    `;
+  }
+
+  return { confidenceLevel, render };
+})();
+
+
+// ─── map init ────────────────────────────────────────────────────────────────
+const map = new maplibregl.Map({
+  container: 'map',
+  style: 'https://tiles.openfreemap.org/styles/positron',
+  center: [36.817, -1.286], // Nairobi centroid [lng,lat]
+  zoom: 11,
+  attributionControl: true,
+});
+
+
+// ─── map helpers ────────────────────────────────────────────────────────────
+function poisToGeoJSON(pois) {
+  return {
+    type: 'FeatureCollection',
+    features: pois.map(p => ({
+      type: 'Feature',
+      geometry: { type: 'Point', coordinates: [p.lon, p.lat] },
+      properties: { type: p.type },
+    })),
+  };
+}
+
+function renderPOILayer(pois) {
+  const geojson = poisToGeoJSON(pois);
+  if (map.getSource('pois')) {
+    map.getSource('pois').setData(geojson);
+  } else {
+    map.addSource('pois', { type: 'geojson', data: geojson });
+    map.addLayer({
+      id: 'pois',
+      type: 'circle',
+      source: 'pois',
+      paint: {
+        'circle-radius': 5,
+        'circle-color': '#e74c3c',
+        'circle-opacity': 0.75,
+        'circle-stroke-width': 1,
+        'circle-stroke-color': '#fff',
+      },
+    });
+  }
+}
+
+
+// ─── uiControls ─────────────────────────────────────────────────────────────
+const uiControls = (() => {
+  const selectEl    = document.getElementById('city-select');
+  const searchInput = document.getElementById('search-input');
+  const searchBtn   = document.getElementById('search-btn');
+  const searchMsg   = document.getElementById('search-msg');
+  const provenanceEl = document.getElementById('provenance');
+
+  function applyResult({ poisResult, weatherResult, pulledAt }, centroid) {
+    renderPOILayer(poisResult.pois);
+    provenance.render(provenanceEl, {
+      pois: poisResult.pois,
+      poisSource: poisResult.source,
+      weatherSource: weatherResult.source,
+      pulledAt,
+    });
+    map.flyTo({ center: centroid, zoom: 11 });
+  }
+
+  // Preset dropdown
+  selectEl.addEventListener('change', () => {
+    const key  = selectEl.value;
+    const city = presets.cities[key];
+    searchMsg.textContent = '';
+    provenanceEl.textContent = 'Loading…';
+    dataLayer.debouncedLoad(key, city.bbox, city.centroid, result => {
+      applyResult(result, city.centroid);
+    });
+  });
+
+  // Nominatim throttle — ≤1 req/s
+  // ponytail: browser's Fetch API forbids setting the User-Agent header (forbidden header name per spec).
+  // The browser supplies User-Agent + Referer automatically; we cannot override them.
+  // Ceiling: Nominatim's ToS requires a meaningful User-Agent; we rely on the browser default.
+  // Upgrade: if server-side proxy is added, set User-Agent there.
+  let lastNominatimCall = 0;
+  async function nominatimSearch(q) {
+    const now = Date.now();
+    const wait = 1000 - (now - lastNominatimCall);
+    if (wait > 0) await new Promise(r => setTimeout(r, wait));
+    lastNominatimCall = Date.now();
+
+    const url = `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(q)}&format=json&limit=1`;
+    const res = await fetch(url);
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const results = await res.json();
+    return results;
+  }
+
+  const debouncedSearch = dataLayer.debounce(async () => {
+    const q = searchInput.value.trim();
+    if (!q) return;
+    searchMsg.textContent = 'Searching…';
+    provenanceEl.textContent = 'Loading…';
+    try {
+      const results = await nominatimSearch(q);
+      if (!results || results.length === 0) {
+        searchMsg.textContent = 'City not found. Try a different name.';
+        provenanceEl.textContent = 'Select a city to load data.';
+        return;
+      }
+      const r = results[0];
+      const centroid = [parseFloat(r.lon), parseFloat(r.lat)];
+
+      // Nominatim returns boundingbox as [minLat, maxLat, minLon, maxLon] strings
+      // Convert to canonical [minLon, minLat, maxLon, maxLat]
+      const bb = r.boundingbox; // [minLat, maxLat, minLon, maxLon]
+      const bbox = [
+        parseFloat(bb[2]), // minLon
+        parseFloat(bb[0]), // minLat
+        parseFloat(bb[3]), // maxLon
+        parseFloat(bb[1]), // maxLat
+      ];
+
+      searchMsg.textContent = '';
+      // Use a cache key based on the display name so re-searching same city hits cache
+      const cacheKey = 'search:' + r.display_name;
+      dataLayer.debouncedLoad(cacheKey, bbox, centroid, result => {
+        applyResult(result, centroid);
+      });
+    } catch (err) {
+      searchMsg.textContent = 'Search failed. Check your connection.';
+      provenanceEl.textContent = 'Select a preset city to continue.';
+    }
+  }, 400);
+
+  searchBtn.addEventListener('click', debouncedSearch);
+  searchInput.addEventListener('keydown', e => { if (e.key === 'Enter') debouncedSearch(); });
+
+  return {};
+})();
+
+
+// ─── initial load (Nairobi — no Nominatim call) ──────────────────────────────
+map.on('load', () => {
+  const key  = 'nairobi';
+  const city = presets.cities[key];
+  dataLayer.debouncedLoad(key, city.bbox, city.centroid, result => {
+    renderPOILayer(result.poisResult.pois);
+    provenance.render(document.getElementById('provenance'), {
+      pois: result.poisResult.pois,
+      poisSource: result.poisResult.source,
+      weatherSource: result.weatherResult.source,
+      pulledAt: result.pulledAt,
+    });
+  });
+});
+
+
+// ─── self-check (only when ?selftest=1) ─────────────────────────────────────
+if (new URLSearchParams(location.search).get('selftest') === '1') {
+  (() => {
+    let passed = 0;
+
+    // 1. toOverpassBbox ordering
+    const nairobi = [36.65, -1.40, 37.05, -1.16];
+    const obb = presets.toOverpassBbox(nairobi);
+    console.assert(obb[0] === -1.40, 'toOverpassBbox[0] should be south (minLat=-1.40), got ' + obb[0]);
+    console.assert(obb[1] === 36.65, 'toOverpassBbox[1] should be west (minLon=36.65), got ' + obb[1]);
+    console.assert(obb[2] === -1.16, 'toOverpassBbox[2] should be north (maxLat=-1.16), got ' + obb[2]);
+    console.assert(obb[3] === 37.05, 'toOverpassBbox[3] should be east (maxLon=37.05), got ' + obb[3]);
+    if (obb[0] !== -1.40 || obb[1] !== 36.65 || obb[2] !== -1.16 || obb[3] !== 37.05) {
+      throw new Error('SELFTEST FAIL: toOverpassBbox ordering wrong: ' + JSON.stringify(obb));
+    }
+    passed++;
+
+    // 2. confidenceLevel boundaries
+    const cl = provenance.confidenceLevel;
+    console.assert(cl(300) === 'high',   'cl(300) should be high');
+    console.assert(cl(299) === 'medium', 'cl(299) should be medium');
+    console.assert(cl(100) === 'medium', 'cl(100) should be medium');
+    console.assert(cl(99)  === 'low',    'cl(99) should be low');
+    console.assert(cl(0)   === 'low',    'cl(0) should be low');
+    if (cl(300) !== 'high' || cl(299) !== 'medium' || cl(100) !== 'medium' || cl(99) !== 'low' || cl(0) !== 'low') {
+      throw new Error('SELFTEST FAIL: confidenceLevel boundaries wrong');
+    }
+    passed++;
+
+    console.log(`%c[SpiroPulse selftest] PASS — ${passed}/2 checks passed`, 'color:green;font-weight:bold');
+  })();
+}
+</script>
+</body>
+</html>
