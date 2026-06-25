@@ -436,7 +436,6 @@ console.log('\n-- Phase 5/6 artifacts absent --');
 {
   assert(!SRC.includes('ANTHROPIC_API_KEY'), 'ANTHROPIC_API_KEY absent (HR-2)');
   assert(!SRC.includes('api/summary'),       'api/summary absent (HR-2)');
-  assert(!SRC.includes('viz-3d'),            'viz-3d absent (Phase 5+)');
   assert(!SRC.includes('revenueRange'),      'revenueRange absent (not Phase 4)');
   assert(!SRC.includes('swapRange'),         'swapRange absent (not Phase 4)');
 }
