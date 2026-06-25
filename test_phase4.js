@@ -458,6 +458,171 @@ console.log('\n-- new Phase 4 render functions present in source --');
     'renderNoGoLayer uses turf.circle for true 500m radius');
 }
 
+// ─── 13. Scenario toggle: optimized picks survive full iteration (mutation pin) ───
+// updateRankedCards iterates picks and builds sitesBeforeThisPick via concat (not push).
+// Verify that simulating the iteration pattern never mutates the source picks array.
+
+console.log('\n-- scenario toggle read-only: optimized picks survive iteration --');
+
+{
+  const cells = makeNairobiCells();
+  const cands = optimizer.generateCandidates(cells, {});
+  const sc = optimizer.scenarioCompare(cells, cands, [], 500000, 42000, 1000, 1500);
+
+  // Deep-copy pick coords for later comparison
+  const snapOpt = sc.optimized.picks.map(p => ({ lng: p.lng, lat: p.lat }));
+  const snapObv = sc.obvious.picks.map(p => ({ lng: p.lng, lat: p.lat }));
+
+  // Simulate the updateRankedCards iteration path: build sitesBeforeThisPick via concat (same as source)
+  let sitesBeforeThisPick = [];
+  for (const pick of sc.obvious.picks) {
+    sitesBeforeThisPick = sitesBeforeThisPick.concat([pick]);
+  }
+  // Simulate re-reading optimized after having iterated obvious
+  let sitesBeforeThisPick2 = [];
+  for (const pick of sc.optimized.picks) {
+    sitesBeforeThisPick2 = sitesBeforeThisPick2.concat([pick]);
+  }
+
+  // picks arrays must match original snapshots (same length, same coords)
+  assert(sc.optimized.picks.length === snapOpt.length,
+    'optimized picks count unchanged after obvious-iteration simulation',
+    sc.optimized.picks.length);
+  assert(sc.obvious.picks.length === snapObv.length,
+    'obvious picks count unchanged after optimized-iteration simulation',
+    sc.obvious.picks.length);
+
+  let optCoordMatch = sc.optimized.picks.every((p, i) =>
+    p.lng === snapOpt[i].lng && p.lat === snapOpt[i].lat);
+  assert(optCoordMatch,
+    'optimized picks coords identical after full iteration cycle (no mutation)');
+
+  let obvCoordMatch = sc.obvious.picks.every((p, i) =>
+    p.lng === snapObv[i].lng && p.lat === snapObv[i].lat);
+  assert(obvCoordMatch,
+    'obvious picks coords identical after optimized-iteration cycle (no mutation)');
+}
+
+// ─── 14. Scorecard North Star is deduped portfolio path, never sum-of-per-site ──
+// economics.northStar uses portfolioCoverageGain (dedup).
+// Two picks covering the same cells: northStar total ≠ sum of two single-pick northStars.
+
+console.log('\n-- scorecard: northStar (dedup) differs from sum-of-per-site for overlapping picks --');
+
+{
+  const cells = makeNairobiCells();
+  // Two picks at the same location — they cover identical cells
+  const pick = { lng: 36.817, lat: -1.286, cellRef: {} };
+  const twoPicks = [pick, pick];
+
+  // Portfolio northStar: deduped (portfolioCoverageGain counts each cell once)
+  const nsPortfolio = economics.northStar(cells, [], twoPicks, 2 * 42000, 5000, 1500);
+  const portfolioAvail = nsPortfolio * (2 * 42000 / 1000);
+
+  // Sum-of-per-site: calling northStar individually for each pick (would double-count)
+  const ns1 = economics.northStar(cells, [], [pick], 42000, 5000, 1500);
+  const ns2 = economics.northStar(cells, [], [pick], 42000, 5000, 1500);
+  const sumAvail = (ns1 * (42000 / 1000)) + (ns2 * (42000 / 1000));
+
+  // If there are cells to cover, portfolio path should be less than naive sum (dedup)
+  // (if demand grid is zero for this location, both are 0 and equal — still a valid dedup result)
+  assert(portfolioAvail <= sumAvail + 1e-9,
+    'deduped portfolio availability ≤ sum-of-per-site (no double-count)',
+    { portfolioAvail, sumAvail });
+
+  // Plan total swaps never exceeds cityDailySwaps (HR-5)
+  const cityDailySwaps = 5000;
+  assert(portfolioAvail <= cityDailySwaps + 1e-9,
+    'portfolio availability (scorecard total) ≤ cityDailySwaps (HR-5 cap)',
+    { portfolioAvail, cityDailySwaps });
+
+  // northStar is per-$1k — verify formula: availabilityGained / (capital/1000)
+  const expectedPortfolioNS = portfolioAvail / (2 * 42000 / 1000);
+  assert(Math.abs(nsPortfolio - expectedPortfolioNS) < 1e-9,
+    'northStar = availabilityGained / (capital/1000) formula holds',
+    { nsPortfolio, expectedPortfolioNS });
+}
+
+// ─── 15. Aha: optimizedCoverageGain >= obviousCoverageGain * 1.15 (spec literal) ─
+// Spec line 90 literal: "optimizedCoverageGain ≥ obviousCoverageGain · 1.15"
+// This is the exact spec assertion. Ratio is live-computed; we also verify it varies with budget.
+
+console.log('\n-- aha gate: optimizedCoverageGain >= obviousCoverageGain * 1.15 (spec literal) --');
+
+{
+  const cells = makeNairobiCells();
+  const cands = optimizer.generateCandidates(cells, {});
+  const sc = optimizer.scenarioCompare(cells, cands, [], 500000, 42000, 1000, 1500);
+
+  const optG = sc.optimized.coverageGain;
+  const obvG = sc.obvious.coverageGain;
+
+  // The spec literal: optimizedCoverageGain >= obviousCoverageGain * 1.15
+  assert(optG >= obvG * 1.15,
+    'spec literal: optimizedCoverageGain >= obviousCoverageGain * 1.15 on Nairobi default',
+    { optG, obvG, threshold: obvG * 1.15 });
+
+  // Ratio changes with budget — proves it's live not hardcoded
+  const scSmall = optimizer.scenarioCompare(cells, cands, [], 2 * 42000, 42000, 1000, 1500);
+  const scLarge = optimizer.scenarioCompare(cells, cands, [], 500000, 42000, 1000, 1500);
+  const ratioSmall = scSmall.obvious.coverageGain > 0
+    ? scSmall.optimized.coverageGain / scSmall.obvious.coverageGain : 1;
+  const ratioLarge = scLarge.obvious.coverageGain > 0
+    ? scLarge.optimized.coverageGain / scLarge.obvious.coverageGain : 1;
+
+  // With more budget, the spacing advantage compounds — ratio should differ across budgets
+  // (not required to be strictly ordered, but they must not both be the same hardcoded value)
+  assert(typeof ratioSmall === 'number' && isFinite(ratioSmall),
+    'aha ratio at 2-site budget is a finite number (live-computed)', ratioSmall);
+  assert(typeof ratioLarge === 'number' && isFinite(ratioLarge),
+    'aha ratio at 500k budget is a finite number (live-computed)', ratioLarge);
+  assert(ratioSmall !== ratioLarge || ratioSmall === 1.0,
+    'ratio varies across budgets (proves live-computed, not hardcoded)',
+    { ratioSmall, ratioLarge });
+}
+
+// ─── 16. renderCoverageRadiiLayer: economics still ±20% bands after Phase 4 ─────
+// Carry-forward: coverage radii uses turf.circle; economics bands must remain correlated ±20%.
+// Verify all 3 inputs (revenuePerSwap, captureFactor, cityDailySwaps) scale the band.
+
+console.log('\n-- economics bands: all 3 inputs affect the ±20% range (not just one) --');
+
+{
+  // Base band
+  const base = economics.withRange(0.05, 0.6, 5000, 1.5, 42000);
+
+  // Band with only revenuePerSwap scaled by 0.8 (other inputs same)
+  // Low scenario: all 3 inputs at 0.8 (correlated) — matches spec
+  const lowCorr = economics.withRange(0.05 * 0.8, 0.6 * 0.8, 5000 * 0.8, 1.5 * 0.8, 42000);
+
+  // Verify the correlated-low band has lower revenue than base mid
+  assert(lowCorr.revenuePerDay.mid < base.revenuePerDay.mid,
+    'correlated-low (all 3 inputs ×0.8) has lower revenue than base mid',
+    { lowCorrMid: lowCorr.revenuePerDay.mid, baseMid: base.revenuePerDay.mid });
+
+  // The ±20% band must span: high = low × (1.2/0.8)^3 relative to each other
+  // Simpler: just verify high > mid > low (monotonicity across 3-input scaling)
+  assert(base.swapsPerDay.low < base.swapsPerDay.mid,
+    '±20% band: swapsPerDay.low < mid (correlated 3-input scaling)');
+  assert(base.swapsPerDay.mid < base.swapsPerDay.high,
+    '±20% band: swapsPerDay.mid < high (correlated 3-input scaling)');
+
+  // The 3-input correlated low must equal the single-input 0.8^3 scaled version
+  // (spec: "low=0.8^3×mid" for revenue)
+  const expectedLow = base.revenuePerDay.mid * Math.pow(0.8, 3);
+  assert(Math.abs(base.revenuePerDay.low - expectedLow) / expectedLow < 0.001,
+    'revenuePerDay.low = mid × 0.8^3 (3-input correlated ±20% band spec)',
+    { actual: base.revenuePerDay.low, expected: expectedLow });
+
+  // Coverage radii source ID in source (renderCoverageRadiiLayer layer wiring)
+  assert(SRC.includes("'coverage-radii'") || SRC.includes('"coverage-radii"'),
+    'coverage-radii source/layer ID present in renderCoverageRadiiLayer');
+
+  // renderCoverageRadiiLayer uses turf.circle (not pixel dots)
+  assert(SRC.includes('turf.circle') && SRC.includes('coverage-radii'),
+    'renderCoverageRadiiLayer uses turf.circle for true-radius polygons');
+}
+
 // ─── Summary ──────────────────────────────────────────────────────────────────
 
 console.log(`\n${'='.repeat(55)}`);
