@@ -1,55 +1,50 @@
-# Review — Phase 1: data-layer-on-map
+# Reviewer Verdict -- Phase 2: demand-surface-and-coverage
 
-Reviewed: `.pipeline/{spec,changes,test-results,journal}.md`, `index.html`, `test_phase1.js`, against `dump.md` §1/§6, `ROADMAP.md` Phase 1, and project `CLAUDE.md` hard rules.
+Base ref: a61a6a5ceecfab4ce0296213c7fbef95fea6feb8 to HEAD
+Code files changed: index.html (extended), sample-stations.csv (new), test_phase1.js (1-line edit), test_phase2.js (new).
+Tests: test_phase2.js 101/101 PASS; test_phase1.js 143/143 PASS (after surgical fix).
 
-Note: `index.html` and `test_phase1.js` are untracked new files on branch `ship/20260625-130713-phase-1-start-now`, so `git diff <base>...HEAD` shows them as additions only — no existing code was modified. Scope of change is exactly two new files. Correct for a greenfield Phase 1.
+## Step 2 -- Hard rules checklist (pass/fail, cited)
 
-## Hard rules checklist (pass/fail)
+Rule: Keyless core. PASS. The only new dependency is Turf.js, a pure-JS geo-math CDN lib with no key (index.html:9, unpkg @turf/turf@7.1.0). The new roads query reuses the existing keyless Overpass endpoints (index.html:494 buildRoadsQuery, posts to OVERPASS_PRIMARY/OVERPASS_MIRROR). No new keyed API.
 
-**1. Keyless core** — "The app runs end-to-end with zero keys. No public API requires a key."
-PASS. MapLibre style `https://tiles.openfreemap.org/styles/positron` (index.html:359), Overpass primary/mirror (223-224), Open-Meteo (287), Nominatim (442) — none carry a key param. Static sweep confirms no `apiKey`/`api_key`/`Bearer`/`sk-ant-` (test-results 161-165).
+Rule: Key never on the client. PASS. Grep ANTHROPIC_API_KEY and sk-ant- against index.html returns no matches. Phase 2 did not touch any AI/summary surface (no api/summary string anywhere; test_phase2.js:378-381 sweep confirms). Correctly untouched per spec.
 
-**2. Key never on client** — "ANTHROPIC_API_KEY exists only as server-side env var in api/summary.js. Must never appear in index.html / client bundle / git."
-PASS. No `api/` dir exists (not built this phase, correct). `ANTHROPIC_API_KEY` absent from index.html (verified). No `api/summary.js` (correctly deferred).
+Rule: Never dead-end. PASS. The new roads Overpass query has a two-tier fallback (index.html:530-547 fetchRoads): primary to mirror to return ways empty source fallback. Empty ways causes computeRoadDensity to return immediately at index.html:284, leaving roadDensity=0 on all cells, so demand still renders from the POI term and the heatmap never blanks. The ponytail comment at index.html:525-527 names the ceiling and upgrade path. Additionally the sample-stations.csv fetch has a catch (index.html:976-979) falling back to empty sites with coverage=0, so a CORS failure does not blank the app either.
 
-**3. Never dead-end** — "Every external fetch has a labeled fallback to bundled sample data ('cached sample'). The app never blanks."
-PASS. Overpass: primary -> mirror -> `SAMPLE_POIS` (index.html:270-281). Weather: live -> `SAMPLE_WEATHER` (288-295), independent of POIs. Badge labels each via `source==='sample'` -> " · cached sample" (342) and weather " · cached sample" (343). Nominatim failure is non-blocking with a message, keeps current city (480-483).
+Rule: Economics are ranges / Swap accounting deduped. PASS (not-applicable, correctly NOT pulled forward). No economics, captureFactor, cityDailySwaps, revenueRange, swapRange, or scorecard exist in the diff (test_phase2.js:378 PHASE3_FORBIDDEN sweep passes). The coder did not pull these forward.
 
-**4. No invented numbers** — "No state/field/default beyond what dump.md states."
-PASS. All 6 bbox + centroid pairs match dump.md:67-72 exactly (index.html:71-76). Confidence thresholds high>=300 / medium>=100 / low (329-332) match dump.md:74. All 9 Overpass selectors + `out body 800` match dump.md:166 (231-241). Open-Meteo params `temperature_2m,precipitation,weather_code,wind_speed_10m` match dump.md:161 (287). Nominatim `format=json&limit=1` matches dump.md (442).
+Rule: No invented numbers. PASS. Every constant traces to a dump-stated value or a RESOLVED open question: LAMBDA=600 (dump, index.html:246), ALPHA=0.2 (dump, :247), W type-weights (Q3 resolved, :250-259), W_DEFAULT=0.5 (Q3 resolved, :261), weatherMult 1 + min(p times 0.02, 0.1) (Q4 resolved, :266), R=1500 (dump, :370), TAU=500 (Q5 resolved, :371), per-load min-max roadDensity (Q2 resolved, :306-309). All 5 originated defaults were raised as OPEN QUESTIONs in the planner journal entry and resolved by the user (journal :35). No silent invention found. The 1e9 no-sites distance sentinel (:382) is a placeholder, not a domain number.
 
-**5. Attribution ships** — "Map © OpenFreeMap, © OpenMapTiles. Data © OpenStreetMap contributors. Weather by Open-Meteo. Visible in the UI."
-PASS for Phase 1 scope. `attributionControl: true` (362) surfaces OpenFreeMap/OpenMapTiles/OpenStreetMap from the positron style. `#weather-credit` shows "Weather by Open-Meteo" (63). Spec explicitly defers the full standalone attribution block to Phase 6 (spec.md:12) — acceptable.
+Rule: Attribution ships. PASS. Phase 1 attribution untouched: attributionControl true on the OpenFreeMap positron style (index.html:633,636) drives the MapLibre attribution control; Weather by Open-Meteo credit element (:81); provenance panel shows OpenStreetMap (:620). The diff removes none of these.
 
-**6. ponytail comments on intentional simplifications** — naming ceiling + upgrade path.
-PASS. Single-city sample reuse: index.html:92-94 (ceiling = non-Nairobi shows Nairobi coords; upgrade = per-city samples). Nominatim UA forbidden-header: 431-434 (ceiling = relies on browser-default UA; upgrade = server-side proxy). Both name ceiling and upgrade path as required.
+No hard-rule violations -- not a BLOCK on rules.
 
-No hard rule violated.
+## Step 3 -- Phase 2 acceptance criteria (ROADMAP Phase 2)
 
-## ROADMAP Phase 1 acceptance criteria (verified in code, not just claimed)
-- Map loads, no key — PASS (357-363).
-- Preset dropdown 6 cities, Nairobi default, hardcoded bbox/centroid, Nominatim search, select recenters + fresh pull — PASS (47-58, 420-428, 436-484). Initial Nairobi load uses hardcoded centroid, zero Nominatim call (494-506).
-- bbox canonical, converted per consumer — PASS. `toOverpassBbox` returns `[minLat,minLon,maxLat,maxLon]` (84); MapLibre consumes stored centroid directly (360, 416).
-- Overpass 9 demand-driver types render on map — PASS (231-241 query; 378-397 circle layer).
-- Open-Meteo temp + precipitation for centroid — PASS (283-296).
-- Cached per session; refetches debounced; Nominatim <=1 req/s — PASS. Cache short-circuits refetch (307); 400ms trailing debounce (298-304, 318); Nominatim throttle (435-440).
-- Failure -> "cached sample", never blank — PASS (see hard rule 3).
-- Provenance badge format + confidence — PASS (337-349).
+- 40x40 grid -> PASS. buildGrid N=40, 1600 cells (index.html:269-291); test asserts count=1600 and row/col indexing (test_phase2.js:127-129).
+- Demand formula lambda=600 / alpha=0.2, normalized 0-1 -> PASS. raw += w times exp of -dist/LAMBDA, then raw += ALPHA times roadDensity, min-max normalized with div-by-zero guard (index.html:343-360). Decay and normalization tested (test_phase2.js:145-194).
+- Separate cached roads Overpass query + Turf clipping + fallback -> PASS. The highway way query with out geom (index.html:496), cached inside dataLayer.load alongside POIs/weather (:581-587), per-cell bboxClip + length with bbox-prefilter and min-max normalize (:282-311), fallback to roadDensity=0.
+- Bounded weather multiplier -> PASS. 1 + Math.min of p times 0.02 capped at 0.1, max +10%, NaN-guarded (index.html:264-267); tested for 0/null/undefined/2.5/5/100 (test_phase2.js:108-119).
+- sample-stations.csv OR CSV upload with sample badge that disappears on upload -> PASS. 6 in-bbox Nairobi stations (sample-stations.csv), badge sample-data vs uploaded-stations toggled by phase2State.stationsSource (index.html:715-721); on upload, source flips to uploaded and panel re-renders (:858-873). Sample stations all fall inside bbox 36.65,-1.40,37.05,-1.16.
+- Demand-weighted coverage percent with R=1.5km -> PASS. covered when minDist <= R of 1500, coveragePct = sumCovered/sumAll times 100 (demand-weighted, not area) with sumAll>0 guard (index.html:388-403); tested with exact ratio (test_phase2.js:252-259).
+- Gap layer with sigmoid tau=500m -> PASS. gap = demand times sigmoid of minDist-R over TAU, TAU=500 (index.html:399); tested at/inside/beyond R (test_phase2.js:261-296).
 
-## Scope discipline
-PASS. No demand model, tessellation, coverage, optimizer, economics, ranges, scorecard, 3D globe, CSV upload, `sample-stations.csv`, or `api/summary.js`. Static sweep confirms `captureFactor`/`cityDailySwaps`/`scorecard`/`tessellat`/`revenueRange`/`swapRange`/`api/summary` all absent (test-results 172-178). No Turf. No budget/lever UI. Nothing built ahead.
+## Step 4 -- Code quality
 
-## Tests
-Meaningful, not superficial. `test_phase1.js` extracts the real `presets` and `provenance` IIFEs from index.html via regex and evals them (test_phase1.js:29-41), so `toOverpassBbox` and `confidenceLevel` are exercised as actual shipped code — including the exact boundary values the Coder flagged as riskiest (bbox lat/lon swap, confidence boundaries). Nominatim boundingbox index mapping is verified both statically and functionally. 144/144 pass. The two riskiest paths from changes.md (Overpass ordering, Nominatim bbox conversion) are both covered.
+- Models are pure functions over cached data (no DOM/fetch inside demandModel/coverageModel); CSV upload recomputes on _lastResult/_lastBbox with no refetch (index.html:868-872). Matches the no-refetch core principle.
+- Tests are meaningful, not happy-path-only: they exercise the risky paths flagged in changes.md -- div-by-zero guard, zero-sites guard, CSV validation (9 cases incl. lat=200, negative batteries, header skip, mixed valid/invalid), gap sign convention at three distance regimes.
+- test_phase1.js edit is LEGITIMATE, not a cover-up. Only tessellat was removed from PHASE2_INDICATORS (test_phase1.js:266-273), with an explanatory comment. tessellat is a genuine Phase 2 term (grid tessellation) that Phase 2 legitimately introduces as a comment; it was a forward-scope guard that is now superseded. The remaining load-bearing Phase 3 guards (api/summary, captureFactor, cityDailySwaps, scorecard, revenueRange, swapRange) are all retained. No real Phase 3 leakage was hidden.
+- Scope: clean. No optimizer, economics, scorecard, budget slider, assumption levers, 3D/globe, manual pin, or AI summary in the diff. No refactor of Phase 1 code beyond extending applyResult signature and the load handler, which the spec explicitly authorized.
 
-## Correctness concerns (none blocking)
-1. `?selftest=1` in-browser self-check (index.html:510-540) is correct and matches the spec's two mandated asserts.
-2. Cache key for search results is `'search:' + display_name` (476) — spelling variants create separate entries. Already disclosed in changes.md:37 as an accepted Phase-1 limitation. Not invented behavior; acceptable.
-3. Nominatim throttle sets `lastNominatimCall` after the wait (440), before the fetch — correct guard against rapid double-fire; combined with the 400ms input debounce (449) this satisfies <=1 req/s.
-4. Empty-but-successful Overpass result (0 nodes) does NOT swap to sample — confirmed no `pois.length===0` fallback guard exists; renders count 0 / low confidence per spec edge case. Correct.
-5. Minor (cosmetic, outside acceptance criteria): after a Nominatim search the preset `<select>` is not reset, so the dropdown still visually shows the last preset. Not a defect.
+### Non-blocking observations (do not require rework)
 
-## Verdict rationale
-All 6 hard rules pass with cited evidence. All 8 ROADMAP acceptance criteria are met in code. Scope is exactly Phase 1, nothing ahead. Tests exercise the real risky logic. No security, correctness, or data-integrity issues. Values trace verbatim to dump.md.
+1. Uniform weather multiplier is mathematically invisible on the normalized heatmap. mult is applied to raw demand before min-max normalization (index.html:351-358); since it is uniform across all cells, it cancels in the division, so the 0-1 demand surface and the demand-weighted coverage percent are identical with or without weather. This is consistent with the spec framing of subtle, illustrative, not load-bearing, and the panel still surfaces the percent to the user (index.html:726-731), so it is acceptable as built -- but the user should know the weather term currently changes no visible output.
+
+2. roadDensity accumulation is an acknowledged unit-test gap. The turf stub returns null for bboxClip (test_phase2.js:74), so the clip/length/normalize loop and the live ALPHA times roadDensity contribution are not exercised by unit tests; only ALPHA=0.2 and the W weights are asserted (test_phase2.js:200-219). The coder and tester both disclosed this honestly (changes.md item 2, test-results.md One known gap). The multiplication itself is a trivial one-liner; the non-trivial clipping logic is the untested part and depends on real Turf runtime. A single integration check with a 1-way roads fixture would close it. Not a blocker.
+
+## Step 5 -- Verdict
+
+All six hard rules PASS with cited evidence. All seven Phase 2 acceptance criteria are met in the actual code. Scope is clean -- no Phase 3+ artifacts. The test_phase1.js edit is a legitimate removal of a superseded forward-scope guard, not a concealed regression. Tests are meaningful and exercise the flagged risky paths. The two observations above are illustrative-by-design and an honestly-disclosed test gap, neither of which is wrong behavior or a rule violation.
 
 VERDICT: SHIP

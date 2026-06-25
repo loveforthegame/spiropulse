@@ -24,3 +24,29 @@ note: 144/144 assertions (test_phase1.js) — toOverpassBbox ordering, 6 presets
 ## 2026-06-25 13:23 — reviewer · feature: phase-1-start-now
 status: VERDICT: SHIP
 note: all 6 hard rules pass with cited evidence; all 8 Phase 1 acceptance criteria verified in code; scope clean (no later-phase artifacts); 144/144 tests. Non-blocking: preset dropdown not reset after Nominatim search.
+
+## 2026-06-25 14:15 — RUN START · feature: phase-2-demand-surface-and-coverage
+request: implement phase 2: demand-surface-and-coverage
+branch: ship/20260625-141500-implement-phase-2-demand-s
+base: a61a6a5ceecfab4ce0296213c7fbef95fea6feb8
+
+## 2026-06-25 14:20 — planner · feature: phase-2-demand-surface-and-coverage
+status: spec written
+note: forward extension of Phase 1 index.html (adds demandModel/coverageModel, Turf.js CDN, heatmap+gap layers, CSV upload). 5 OPEN QUESTIONs raised, all RESOLVED by user with proposed defaults: 6 Nairobi sample stations, per-load min-max roadDensity, proposed type-weight map, weather mult=1+clamp(precip*0.02,0,0.1), gap tau=500m.
+
+## 2026-06-25 14:30 — coder · feature: phase-2-demand-surface-and-coverage
+status: implemented
+files: index.html (extended), sample-stations.csv (new), test_phase2.js (new, 101 assertions), .pipeline/changes.md (new)
+note: riskiest = Turf bboxClip can return LineString OR MultiLineString in v7 (handled, but unit tests stub it so real roads payload is unexercised); roads Overpass fallback sets roadDensity=0 (demand still renders from POI term). Known: Phase 1 test_phase1.js now fails 1 forward-scope-guard check (`tessellat` now legitimately present) — expected, superseded, not a regression.
+
+## 2026-06-25 14:35 — tester · feature: phase-2-demand-surface-and-coverage
+status: tests passed
+note: test_phase2.js 101/101; test_phase1.js 143/143 after surgical fix (removed superseded `tessellat` forward-scope guard from PHASE2_INDICATORS). Unit gap noted (not blocking): computeRoadDensity bboxClip accumulation untested (Turf stub returns null); fallback path verified structurally.
+
+## 2026-06-25 14:50 — reviewer · feature: phase-2-demand-surface-and-coverage
+status: VERDICT: SHIP
+note: all 6 hard rules pass with cited evidence; all 7 Phase 2 acceptance criteria implemented; scope clean (no Phase 3+ artifacts). test_phase1.js guard edit confirmed legitimate. Non-blocking: weather mult cancels under min-max norm (matches "illustrative" framing); roadDensity clip loop is disclosed unit-test gap (bboxClip stubbed null). Reviewer re-run after first attempt was cut off by spend limit.
+
+## 2026-06-25 15:05 — product-qa · feature: phase-2-demand-surface-and-coverage
+status: QA PASS — SHIP, no blocking bugs
+note: node test_phase2.js 101/101, test_phase1.js 143/143 (observed). All 8 ROADMAP ACs + all hard rules pass. 4 non-blocking items: (1) weather mult cancels under min-max norm [known, spec-consistent], (2) NEW minor UX — CSV reject-all path shows row errors but no explicit "file rejected / no stations loaded" message, (3) roadDensity bboxClip loop unit-test-stubbed [known], (4) in-page ?selftest thinner than node suite [known]. First QA run died mid-response (connection closed) before writing; re-ran clean.

@@ -1,175 +1,149 @@
-# Spec — Phase 1: data-layer-on-map
+# spec.md — Phase 2: demand-surface-and-coverage
 
-Source of truth: `dump.md` §0, §1, §6 (P0 features F-B1, F-B2, F-B3, F-A1, F-G3) + `ROADMAP.md` "Phase 1 — data-layer-on-map". This is original forward-planning (no `.pipeline/research.md`, no existing `index.html`). Coder reads this file and nothing else.
+Source of truth: `ROADMAP.md` Phase 2 (lines 41-55) + `dump.md` P1/F-C1..F-D2 (lines 78-88, 166), stacked on `CLAUDE.md` hard rules. This is a **forward extension** of the existing Phase 1 `index.html` — extend it, do NOT rewrite it. No `.pipeline/research.md` exists, so this is original forward planning, not rework.
 
-No open questions. All Phase-1 decisions are fixed by the docs and the pre-made decisions below.
+---
 
-## Pre-made decisions (do NOT re-open)
-- Single `index.html`, CDN libs, no build step. Logical modules (`presets`, `dataLayer`, `provenance`, `uiControls`) are plain JS objects/IIFEs inside the one file.
-- MapLibre GL JS from CDN, **pinned version** (use `maplibre-gl@4.7.1` JS + CSS from unpkg or jsdelivr — pin the exact version, do not use `@latest`). OpenFreeMap positron tiles. No Turf this phase.
-- Bundled fallback sample = **Nairobi only**, inlined as a JS const. Other cities reuse it on fallback with a `ponytail:` comment naming the ceiling (single-city sample) and upgrade path (per-city samples).
-- Nominatim: browser `fetch` cannot set `User-Agent` (forbidden header); the browser supplies UA + Referer automatically. Enforce the controllable ≤1 req/s throttle + input debounce; add a `ponytail:` comment noting the UA limitation. Not an open question.
-- Attribution: full block lands Phase 6. Phase 1 shows MapLibre's built-in attribution control + a small data/weather credit line.
+RESOLVED (user confirmed 2026-06-25, all proposed defaults accepted):
 
-## Scope (build ONLY this)
-A user picks a preset African city (or searches one), sees real OSM demand POIs on a 2D MapLibre map, with a live provenance badge (count, source, pull time, weather source, confidence level). A slow/failed/429 API never dead-ends — bundled sample loads, labeled "cached sample".
+1. **sample-stations.csv** → **6 stations in Nairobi**, placed inside the Nairobi bbox `[36.65,-1.40,37.05,-1.16]` so coverage% is partial (not 0%, not ~100%) and the gap layer is visibly non-trivial. Columns `lat,lng,batteries` (batteries optional per F-A4). Badged "sample data".
+2. **roadDensity normalization** → **per-load min-max** across the current city's cells (max way-length cell = 1.0, zero-length cells = 0). Not a fixed absolute scale.
+3. **type weights `w(type)`** → **proposed defaults in Decisions §B** (bus_station 1.0, marketplace 1.0, fuel 0.8, supermarket 0.7, university 0.7, bus_stop 0.6, hospital 0.6, fast_food/restaurant 0.4, unknown 0.5). No tuning sliders in Phase 2 (Phase 3).
+4. **weather multiplier** → **`mult = 1 + clamp(precipitation_mm × 0.02, 0, 0.1)`**, max +10%, applied uniformly to all cells, labeled illustrative. Precip raises demand.
+5. **τ in gap sigmoid** → **τ = 500m**.
 
-### Do NOT build this phase (later phases)
-demand model, grid/tessellation, roadDensity query, coverage, gap layer, optimizer, economics, ranges, scorecard, scenario compare, viz-3d/globe, CSV upload, `sample-stations.csv`, `api/summary.js`, AI summary, full attribution block. No Turf.js. No budget slider / assumption levers.
+---
 
-## File to create
-`C:/Users/ue/Desktop/abhinav pending projects/SpiroPulse/index.html` — the entire app. New file (none exists). No other files created or modified.
+## What changes from Phase 1 (the delta)
 
-## Modules (JS objects/IIFEs inside index.html)
+Phase 1 shipped a single `index.html` with modules `presets`, `dataLayer` (POIs+weather+caching), `provenance`, `uiControls`, plus `map`/`renderPOILayer` helpers, and a `?selftest=1` block. Phase 2 ADDS to that file. Do not remove or refactor Phase 1 code (Surgical Changes rule). Touch only:
 
-### `presets` — city table + coordinate conversion
-Holds the 6 preset cities, canonical bbox storage, and pure conversion helpers.
+1. **`index.html`** (extend) — add `<script src>` for Turf.js; add new modules `demandModel`, `coverageModel`; add heatmap/gap map layers (the `viz-2d` module role); add CSV upload control + coverage readout to `uiControls`/toolbar; wire Phase 2 into the existing load flow; extend the `?selftest=1` block.
+2. **`sample-stations.csv`** (new, pending OPEN QUESTION 1) — bundled sample existing network.
+3. **`test_phase2.js`** (new) — Node pure-logic tests mirroring `test_phase1.js` structure (regex-extract IIFEs, eval in sandbox, assert-based, no framework).
 
-Canonical storage per dump §1: `bbox:[minLon,minLat,maxLon,maxLat]` (GeoJSON/Turf order), `centroid:[lng,lat]` (MapLibre order).
+Do NOT build: optimizer, economics, scorecard, candidate generation, budget slider, assumption levers, 3D globe, manual pin drop, AI summary. Those are Phase 3+ (ROADMAP lines 59-122). Building any of them = scope violation the reviewer will block on.
 
-Preset table (exact values from dump §1):
+---
 
-| key | name | bbox `[minLon,minLat,maxLon,maxLat]` | centroid `[lng,lat]` |
-|---|---|---|---|
-| nairobi | Nairobi (default) | `[36.65,-1.40,37.05,-1.16]` | `[36.817,-1.286]` |
-| lagos | Lagos | `[3.10,6.35,3.65,6.70]` | `[3.379,6.524]` |
-| kampala | Kampala | `[32.45,0.20,32.72,0.45]` | `[32.582,0.347]` |
-| kigali | Kigali | `[29.95,-2.05,30.20,-1.85]` | `[30.059,-1.949]` |
-| accra | Accra | `[-0.35,5.45,0.05,5.75]` | `[-0.187,5.603]` |
-| dar | Dar es Salaam | `[39.10,-6.95,39.40,-6.65]` | `[39.208,-6.792]` |
+## Hard rules that apply here (quoted from project CLAUDE.md — reviewer checks each pass/fail)
 
-Default = Nairobi. Nairobi loads with zero Nominatim call (uses hardcoded bbox/centroid).
+- "**Keyless core.** The app runs end-to-end with zero keys." → Turf.js is a pure-JS CDN lib, no key. roadDensity Overpass query uses the same keyless endpoints as Phase 1.
+- "**Never dead-end.** Every external fetch has a labeled fallback to bundled sample data ('cached sample'). The app never blanks on a slow/failed/429 call." → the roadDensity Overpass query MUST have a fallback-to-bundled-sample path (ROADMAP line 49: "on failure the term degrades without dead-ending"). On failure, the `α·roadDensity` term degrades gracefully (e.g. roadDensity = 0 for all cells, or a bundled sample roads geometry) — the demand surface still renders from the POI term alone.
+- "**No invented numbers.** No state, field, default, or requirement beyond what `dump.md` states. If it's missing, flag an OPEN QUESTION — don't guess." → all originated defaults are flagged above as OPEN QUESTIONs, not silently chosen.
+- "Mark intentional simplifications with a `ponytail:` comment; name the ceiling and upgrade path." → e.g. single-city sample roads fallback, O(cells×pois) demand loop.
+- "Models are pure functions over cached data." → `demandModel` and `coverageModel` must be pure functions of (cells, pois, roads, weather) and (cells, sites, R) respectively — no DOM, no fetch inside them. This is also what makes them testable in `test_phase2.js`.
+- "**Economics are ranges...**" / "**Swap accounting is deduped.**" → NOT applicable to Phase 2 (no economics yet). Do not add them.
+- "**Attribution ships.**" → already present in Phase 1; do not remove. roadDensity is OSM data, already covered by "Data © OpenStreetMap contributors".
 
-Conversion helpers (pure functions):
-- `toOverpassBbox(bbox)` — input canonical `[minLon,minLat,maxLon,maxLat]`, returns the Overpass order `south,west,north,east` = `minLat,minLon,maxLat,maxLon`. Return as an array `[south,west,north,east]` (or a comma-joined string — pick one and use consistently). **This ordering is the load-bearing conversion; the self-check pins it.**
-- MapLibre `center` consumes `centroid` as stored `[lng,lat]` directly (no conversion). MapLibre `fitBounds`/`setMaxBounds` if used takes `[[minLon,minLat],[maxLon,maxLat]]` derived from canonical bbox.
+CLAUDE.md global: "non-trivial logic leaves ONE runnable check behind." The demand/coverage math is non-trivial → `test_phase2.js` is required, plus the in-page `?selftest=1` block extension.
 
-### `dataLayer` — fetch POIs + weather, cache, fallback
-Pure-ish data access over the network with a session cache and a labeled fallback. Models stay pure functions over cached data (dump §0).
+---
 
-Responsibilities:
-- `fetchPOIs(bbox)` — POST to Overpass, parse nodes → array of `{id, lat, lon, type}` (type from the matched OSM tag).
-- `fetchWeather(centroid)` — GET Open-Meteo current conditions.
-- Per-session cache keyed by city key (so re-selecting a city re-renders from cache, no refetch). Plain in-memory object; no persistence (dump §0 "no persistence").
-- Debounce refetches (one trailing debounce wrapper, ~400ms, applied to the city-change/search trigger).
-- On Overpass OR Open-Meteo failure/timeout/429: return bundled sample, set a `source: 'sample'` flag so the badge reads "cached sample". Never throw to the UI; never blank.
+## Decisions (defaults — those marked ⚠ are originated and flagged as OPEN QUESTIONs above)
 
-### `provenance` — badge state + confidence
-Pure function + small render. `confidenceLevel(count)`:
-- `count >= 300` → `'high'`
-- `count >= 100 && count < 300` → `'medium'`
-- `count < 100` → `'low'`
+### A. Grid (F-C1, ROADMAP line 47)
+- Tessellate the canonical city bbox `[minLon,minLat,maxLon,maxLat]` into **40×40 = 1600 cells**. "~40×40" per dump; use 40×40 exactly.
+- Cells are equal lon/lat divisions of the bbox (simple rectangular grid in degrees). `ponytail:` cells are rectangular in degree-space, not equal-area; acceptable at city scale (~0.4° span). Upgrade path = project to meters if larger bboxes are added.
+- Each cell carries: `{ row, col, centerLng, centerLat, polygon (turf), demand, roadDensity, nearestSiteDist, covered, gap }`.
+- Cell center used for distance math (POI→cell, site→cell). `ponytail:` center-point distance, not cell-area integration.
 
-Badge string format (exact, from dump §6 / ROADMAP):
-`{N} places · OpenStreetMap · pulled HH:MM` plus weather source line and a confidence indicator showing **level + count**.
-- `HH:MM` = local 24h time of the pull (zero-padded).
-- When data came from fallback, prefix/append the label `cached sample` so it is unmistakable (e.g. `{N} places · OpenStreetMap · cached sample · pulled HH:MM`).
-- Weather source line: `Weather by Open-Meteo` (or `cached sample` when weather fell back).
+### B. Demand index (F-C2, ROADMAP line 48) — **pure function**
+`demand(cell) = Σ_poi [ w(type) · exp(−dist(poi,cellCenter) / λ) ] + α · roadDensity(cell)`, then min-max normalized 0–1 across all cells.
+- λ = **600m** (default, dump-stated).
+- α = **0.2** (default, dump-stated).
+- `dist` in meters — use `turf.distance(point, point, {units:'meters'})` or equivalent. POI coords are `[lon,lat]` (matches `p.lon, p.lat` from Phase 1 `dataLayer`).
+- ⚠ `w(type)` weights (OPEN QUESTION 3) — proposed defaults, transport hubs + markets favored:
+  - `amenity=bus_station` 1.0, `highway=bus_stop` 0.6, `amenity=marketplace` 1.0, `shop=supermarket` 0.7, `amenity=fuel` 0.8, `amenity=fast_food` 0.4, `amenity=restaurant` 0.4, `amenity=hospital` 0.6, `amenity=university` 0.7. Unknown type → default 0.5.
+  - Store as a plain const map keyed by the exact `type` strings Phase 1 produces (e.g. `'amenity=marketplace'`). These match `dataLayer.tryOverpass`'s `type` field format.
+- Normalization: compute raw demand per cell (POI term + α·roadDensity), find global max across cells, divide all by max. If max is 0, all demand = 0 (don't divide by zero).
+- `ponytail:` O(cells × pois) = 1600 × up to 800 = 1.28M distance calls. Acceptable for a one-time-per-load compute. Upgrade path = spatial bucketing by cell if cities with more POIs are added.
 
-### `uiControls` — selector, search, wiring
-- Preset `<select>` dropdown with the 6 cities, Nairobi selected by default.
-- Nominatim search input (free-text city) with a Search action. On result, recenter map + trigger fresh pull. Throttle Nominatim to ≤1 req/s and debounce the input. `ponytail:` note the browser-UA limitation.
-- On city select OR search resolve: recenter MapLibre, fetch POIs + weather (via debounced `dataLayer`), render POI layer, update provenance badge.
+### C. roadDensity (F-C2, ROADMAP line 49, dump line 166) — separate cached Overpass query
+- Separate Overpass query: `way["highway"](south,west,north,east); out geom;` (geometry, not just nodes — distinct from the Phase 1 node query). Use the same `presets.toOverpassBbox` conversion and the same primary→mirror→sample two-tier pattern as `dataLayer.fetchPOIs`.
+- Cache per session (same `cache` pattern in `dataLayer`, keyed per city/cacheKey). Debounce/cap shared with existing flow.
+- Per-cell length: clip each highway LineString to each cell polygon with Turf (`turf.lineIntersect` / `turf.bboxClip` / `turf.length` on the clipped segment) and sum segment lengths per cell. Then min-max normalize 0–1 across cells (⚠ OPEN QUESTION 2).
+- **Fallback (hard rule "never dead-end"):** on Overpass failure for the roads query, set `roadDensity = 0` for all cells so `demand` reduces to the POI term only. The heatmap still renders. Label/note this degraded state is acceptable per ROADMAP line 49 ("degrades without dead-ending"). `ponytail:` roads-term-zero fallback; upgrade path = bundle a sample roads GeoJSON for offline parity with POIs.
+- `ponytail:` clipping every highway way against every cell is O(ways × cells); cap ways (e.g. respect Overpass default cap) and skip ways whose bbox doesn't overlap the cell (turf.bbox prefilter). Name this ceiling in the comment.
 
-## Exact Overpass query shape (dump §6)
-`POST https://overpass-api.de/api/interpreter` (no key). Provide a mirror fallback (e.g. `https://overpass.kumi.systems/api/interpreter`) tried on failure before the sample fallback. bbox in Overpass order `south,west,north,east` from `toOverpassBbox`.
+### D. Weather multiplier (F-C3, ROADMAP line 50) — **pure, bounded, illustrative**
+- ⚠ Proposed (OPEN QUESTION 4): `mult = 1 + clamp(precipitation_mm × 0.02, 0, 0.1)` — max +10%, applied uniformly to all cells' demand (or skip if `precipitation` is 0/absent → mult = 1).
+- Read `precipitation` from the Phase 1 weather result (`weatherResult.data.current.precipitation`, with `SAMPLE_WEATHER.current.precipitation` as the sample path). Bound it so it can never dominate (dump: "subtle, illustrative, not load-bearing").
+- Surface a small UI note that the weather effect is illustrative (e.g. in the provenance/coverage panel). Do not present it as a real demand driver.
 
-Node selectors (exactly these — dump §6):
-- `amenity=marketplace`
-- `amenity=fuel`
-- `amenity=bus_station`
-- `amenity=fast_food`
-- `amenity=restaurant`
-- `amenity=hospital`
-- `amenity=university`
-- `highway=bus_stop`
-- `shop=supermarket`
+### E. Existing network input (F-A4, ROADMAP line 51)
+- Default: load bundled `sample-stations.csv`, badged "sample data" in the UI.
+- CSV upload control (file input in toolbar) accepting `lat,lng[,batteries]`. Parse client-side (no library needed — split lines/commas; "Does the standard library already do this? Use it" — plain `String.split`).
+- Validation (CLAUDE.md "input validation at trust boundaries" — NOT lazy here): reject malformed rows with a clear message. A row is valid if lat and lng parse as finite numbers AND lat ∈ [−90,90], lng ∈ [−180,180]. `batteries` optional; if present must be a non-negative finite number, else treat row as malformed. Header row (if `lat`/`lng` text) skipped. On any malformed row, show a clear message naming the row (e.g. "Row 4: invalid coordinates — skipped" or reject the whole file with a count) — pick one and state it; do not silently drop.
+- On successful upload, recompute coverage on cached data (no refetch — Models are pure functions over cached data), and the "sample data" badge disappears (ROADMAP line 54).
+- `ponytail:` CSV parse is naive split-on-comma (no quoted-field handling); coords/batteries are plain numbers so quoting won't occur. Upgrade path = a CSV lib if quoted fields appear.
 
-Query body (Overpass QL), `out body 800` cap per dump §6:
+### F. Coverage (F-D1, ROADMAP line 52) — **pure function**
+- Service radius R = **1.5km** (1500m default, dump-stated).
+- For each cell: `nearestSiteDist = min over sites of turf.distance(cellCenter, site)`. `covered = nearestSiteDist ≤ R`. If zero sites, nothing covered.
+- `coverage% = Σ demand(covered cells) / Σ demand(all cells)` — demand-weighted, NOT area-weighted. Display as a percentage.
 
-```
-[out:json][timeout:25];
-(
-  node["amenity"="marketplace"]({{bbox}});
-  node["amenity"="fuel"]({{bbox}});
-  node["amenity"="bus_station"]({{bbox}});
-  node["amenity"="fast_food"]({{bbox}});
-  node["amenity"="restaurant"]({{bbox}});
-  node["amenity"="hospital"]({{bbox}});
-  node["amenity"="university"]({{bbox}});
-  node["highway"="bus_stop"]({{bbox}});
-  node["shop"="supermarket"]({{bbox}});
-);
-out body 800;
-```
+### G. Gap layer (F-D2, ROADMAP line 53) — **pure function**
+- `gap(cell) = demand(cell) · sigmoid((nearestSiteDist − R) / τ)` where `sigmoid(x) = 1/(1+e^−x)`.
+- ⚠ τ = **500m** (OPEN QUESTION 5). R = 1500m. Distances in meters so units are consistent.
+- High demand AND far from a site → high gap (dump line 86).
 
-`{{bbox}}` = `south,west,north,east`. ROADMAP lists the demand-driver set as: marketplace, fuel, bus_station, bus_stop, fast_food, restaurant, hospital, university, supermarket — matches the above.
+---
 
-## Open-Meteo query (dump §6)
-`GET https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}&current=temperature_2m,precipitation,weather_code,wind_speed_10m`
-- `{lat},{lon}` = centroid (note: lat = centroid[1], lon = centroid[0]).
-- Phase 1 uses temp + precipitation for the badge/credit only. No demand modifier this phase (that is Phase 2 F-C3).
+## Map rendering (viz-2d role, in index.html)
 
-## Nominatim query (dump §6)
-`GET https://nominatim.openstreetmap.org/search?q={city}&format=json&limit=1`
-- ≤1 req/s throttle (controllable), input debounce, prefer presets. Browser sets UA + Referer automatically — `ponytail:` comment the forbidden-header limitation.
-- On result take `[lon, lat]` from `result.lon`/`result.lat`, recenter, derive a working bbox (Nominatim returns `boundingbox` as `[minLat,maxLat,minLon,maxLon]` strings — convert to canonical `[minLon,minLat,maxLon,maxLat]`), then pull POIs/weather for it.
-- On Nominatim failure: surface a clear, non-blocking message; do not crash; keep the current city.
+Follow the existing `renderPOILayer` pattern (add-source-if-absent, else `setData`):
+- **Demand heatmap layer:** render the 1600 cells as a GeoJSON FeatureCollection of cell polygons, `fill` type, `fill-color` interpolated on the `demand` property (0–1), low opacity so the basemap shows through. Place below the existing `pois` layer or toggle POIs. A continuous look is fine; cell-polygon fill is the simplest faithful render.
+- **Gap layer:** separate GeoJSON polygon layer colored on `gap` property. Toggleable vs the demand layer (a simple layer toggle control in the toolbar). Default: show demand.
+- **Existing sites:** circle layer for station points (distinct color from POIs, e.g. blue), plus optional coverage radius circles (R=1.5km) — radius circles are nice-to-have, not required by acceptance criteria; only the sites + coverage% + gap are required.
+- **Coverage readout:** a panel showing `coverage%` (demand-weighted) and the "sample data" / uploaded badge state, plus the illustrative-weather note.
 
-## Data flow (Phase 1 slice of dump §1)
-pick city (preset or search) → resolve bbox/centroid (preset = hardcoded, search = Nominatim) → `toOverpassBbox` → fetch POIs + weather → cache per session → render POI layer on MapLibre + recenter → update provenance badge (count, source, time, weather, confidence). Re-selecting a cached city re-renders from cache (no refetch).
+Coordinates everywhere are `[lng, lat]` for MapLibre/GeoJSON, matching Phase 1.
 
-## Map init
-- MapLibre GL JS pinned, OpenFreeMap positron style: `https://tiles.openfreemap.org/styles/positron`.
-- Initial center/zoom = Nairobi centroid `[36.817,-1.286]`, a city-level zoom (~10–11).
-- POIs rendered as a layer (GeoJSON source of points; circle layer is simplest — no clustering required this phase). One color is fine; per-type styling is optional and not required by the acceptance criteria.
-- MapLibre's built-in `AttributionControl` enabled so © OpenFreeMap / © OpenMapTiles / © OpenStreetMap show. Add a small visible credit line including `Weather by Open-Meteo`.
+---
 
-## Fallback behavior (Hard Rule: never dead-end)
-- Bundled sample = Nairobi POIs (a realistic count — aim for a few hundred points so confidence reads plausibly; at minimum enough to render visibly) + a sample weather object, inlined as JS consts.
-- Triggered on: Overpass primary + mirror both fail/timeout/429, or Open-Meteo fails. Each falls back independently (POIs can be live while weather is sample, or vice versa) — label each accordingly.
-- Sample is always labeled `cached sample` in the badge. App never blanks.
-- Non-Nairobi cities on fallback reuse the Nairobi sample with a `ponytail:` comment (ceiling: single-city sample; upgrade: per-city samples). Acceptable for Phase 1.
+## Wiring into existing flow
 
-## Hard rules that apply here (from project CLAUDE.md — reviewer checks each pass/fail)
-- **Keyless core.** Overpass, Open-Meteo, Nominatim, OpenFreeMap — none take a key. No key anywhere in `index.html`.
-- **Key never on the client.** No `ANTHROPIC_API_KEY` anywhere (not built this phase — just confirm absence).
-- **Never dead-end.** Every external fetch (POIs, weather) has a labeled fallback to bundled sample ("cached sample"). App never blanks on slow/failed/429.
-- **No invented numbers.** No state/field/default beyond what dump.md states. Confidence thresholds, bbox values, query selectors are quoted above — use exactly those.
-- **Attribution ships.** Map © OpenFreeMap, © OpenMapTiles; Data © OpenStreetMap contributors; Weather by Open-Meteo visible in UI (via attribution control + credit line this phase).
-- **`ponytail:` comments** on: single-city sample reuse, Nominatim UA limitation, and any other intentional simplification, naming the ceiling + upgrade path.
+- The Phase 1 `map.on('load')` handler and `uiControls.applyResult` already fetch POIs+weather and render. Extend `applyResult` (and the initial load) so that after data is available it ALSO: builds the grid for the current bbox → fetches roads (cached, with fallback) → computes demand (with weather mult) → loads sample stations (or current uploaded set) → computes coverage + gap → renders the new layers + coverage readout.
+- City change / Nominatim search must rebuild the grid for the new bbox and recompute everything (roads query is per-city, cached).
+- CSV upload recomputes coverage/gap on the **cached** demand surface — no refetch (dump core principle, ROADMAP line 54).
+- Keep modules as IIFEs returning their pure functions (so `test_phase2.js` can regex-extract and eval them exactly like `test_phase1.js` does for `presets`/`provenance`).
 
-(Economics/swap-dedup hard rules do not apply this phase — no economics built.)
-
-## Pattern to follow
-No existing code to copy from. Follow dump §0 conventions: models are pure functions over cached data; single file; CDN libs; no build step.
+---
 
 ## Edge cases the implementation must handle
-- Overpass primary down → try mirror → then sample. (two-tier before sample)
-- Overpass 429 / timeout → sample, labeled.
-- Open-Meteo failure → sample weather, labeled; POIs may still be live.
-- Empty POI result (0 nodes) — render nothing on map but show badge with count 0 and confidence `low`; do NOT treat empty-but-successful as a failure (no sample swap).
-- Nominatim no result / failure → clear non-blocking message, keep current city, no crash.
-- Re-selecting the same/again-visited city → serve from session cache, no network call.
-- Rapid selector changes / typing → debounce so only the last selection fetches.
-- Nominatim called at most once per second even under rapid searches.
-- `HH:MM` zero-padded (e.g. `09:05`).
 
-## Mandatory self-check (Lazy-dev rule: non-trivial logic leaves ONE runnable check)
-Add a tiny assert-based self-check inside `index.html`, guarded so it runs only when the URL has `?selftest=1` (so it never disrupts normal load). It must assert:
-1. `toOverpassBbox` ordering: for Nairobi canonical `[36.65,-1.40,37.05,-1.16]`, output equals `south,west,north,east` = `[-1.40,36.65,-1.16,37.05]` (i.e. `[bbox[1],bbox[0],bbox[3],bbox[2]]`). Assert each element so a swapped lat/lon fails loudly.
-2. `confidenceLevel` boundaries: `confidenceLevel(300)==='high'`, `confidenceLevel(299)==='medium'`, `confidenceLevel(100)==='medium'`, `confidenceLevel(99)==='low'`, `confidenceLevel(0)==='low'`.
-On pass, log a single clear success line; on any failure, throw so it is impossible to miss. No test framework, no fixtures.
+- Zero sites (before upload, if sample CSV is empty/absent): coverage% = 0, all cells uncovered, gap = demand·sigmoid((large)/τ) ≈ demand. Must not divide-by-zero or NaN.
+- Σdemand(all) = 0 (no POIs and roads degraded): coverage% computed as 0 (guard the division), heatmap all-zero, no crash.
+- roads Overpass fails: roadDensity = 0 everywhere, demand = POI term only, app renders (hard rule).
+- POIs came from sample fallback (Phase 1): demand still computes on sample POIs; provenance already labels "cached sample".
+- Malformed CSV rows: clear message, do not corrupt the site set or crash (validation rule §E).
+- precipitation absent in weather payload: weather mult = 1 (no effect), no NaN.
+- City switch mid-compute: latest selection wins (Phase 1 already debounces load; ensure grid/coverage recompute keys off the same cacheKey so a stale roads response doesn't render onto the new city).
+- max demand = 0 in normalization: skip division, leave demand = 0.
 
-## Acceptance criteria → how met (ROADMAP Phase 1)
-- **Map loads, no key** → MapLibre + OpenFreeMap positron style URL; no key param anywhere. (`presets`/map init)
-- **Preset dropdown (6 cities, Nairobi default, hardcoded bbox/centroid; Nominatim search; select recenters + fresh pull)** → `presets` table + `uiControls` selector + search; Nairobi default needs no Nominatim. (presets, uiControls)
-- **bbox canonical `[minLon,minLat,maxLon,maxLat]`, converted per consumer** → `presets.toOverpassBbox` returns `south,west,north,east`; MapLibre uses stored centroid `[lng,lat]`. Pinned by self-check.
-- **Overpass returns the 9 demand-driver POI types in bbox, render on map** → exact query above; rendered as MapLibre point layer. (dataLayer + map)
-- **Open-Meteo current temp + precipitation for centroid** → exact GET above. (dataLayer)
-- **Cached per session; refetches debounced; Nominatim ≤1 req/s w/ UA/Referer** → session cache object; debounce wrapper; Nominatim throttle (browser supplies UA/Referer, ponytail-noted). (dataLayer, uiControls)
-- **On Overpass/Open-Meteo failure/429, bundled sample loads labeled "cached sample" — never blank** → two-tier Overpass + independent weather fallback to inlined Nairobi sample, labeled. (dataLayer, provenance)
-- **Provenance badge: "{N} places · OpenStreetMap · pulled HH:MM" + weather source + confidence (high ≥300, medium 100–299, low <100)** → `provenance.confidenceLevel` + badge string format above. Pinned by self-check.
+---
 
-## Definition of done (Phase 1)
-`index.html` opens over http(s), loads Nairobi with OpenFreeMap tiles and no key, pulls live Overpass POIs + Open-Meteo weather, renders POIs, shows the provenance badge with count/source/time/weather/confidence; switching presets or searching recenters and re-pulls; a forced API failure shows "cached sample" and never blanks; `?selftest=1` passes the two asserts.
+## Tests required (`test_phase2.js`, mirror `test_phase1.js`)
+
+Pure-logic asserts, no framework, regex-extract the `demandModel` and `coverageModel` IIFEs and eval in sandbox (Turf may need a require shim or test only the non-Turf-dependent math; for distance, you may inject a stub or use a small known haversine). At minimum assert:
+- Demand decay: a cell at the POI gets the full `w` contribution; a cell λ meters away gets `w · e^−1` (≈0.368·w) before normalization. (Use a 1-POI fixture.)
+- Normalization: max cell = 1.0, all cells ∈ [0,1].
+- α term: with roadDensity=1 and no POIs, raw demand = α = 0.2 for that cell.
+- Coverage: a cell within R of a site is covered; a cell beyond R is not; coverage% = demand-weighted ratio on a 2-cell fixture.
+- Gap: at `nearestSiteDist = R`, sigmoid arg = 0 → gap = demand·0.5. Beyond R → gap > demand·0.5. Inside R → gap < demand·0.5.
+- CSV validation: a row with lat=200 rejected; a valid `lat,lng` row accepted; batteries optional.
+- Zero-sites and zero-demand guards return finite numbers (no NaN).
+- Static sweep (like Phase 1): no API keys present; Turf loaded from CDN; no Phase 3+ artifacts (no `optimizer`, `budget`, `economics`, `captureFactor`, `cityDailySwaps`, 3D/globe strings) in source.
+
+Also extend the in-page `?selftest=1` block with the core demand/coverage/gap asserts so the running app self-verifies.
+
+---
+
+## Dependencies
+- **Add Turf.js via CDN** (keyless, no build step): `<script src="https://unpkg.com/@turf/turf@7/turf.min.js"></script>` (pin a version, e.g. `@turf/turf@7.1.0`, matching Phase 1's pinned-version convention for maplibre-gl@4.7.1). No other new deps. Rung 4 of Lazy rules: Turf is the explicitly-requested geo-math dep; CSV parsing reuses stdlib `String.split`.
+
+## Files & paths (absolute)
+- `C:\Users\ue\Desktop\abhinav pending projects\SpiroPulse\index.html` (extend)
+- `C:\Users\ue\Desktop\abhinav pending projects\SpiroPulse\sample-stations.csv` (new — pending OPEN QUESTION 1)
+- `C:\Users\ue\Desktop\abhinav pending projects\SpiroPulse\test_phase2.js` (new)
