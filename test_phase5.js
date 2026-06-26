@@ -120,16 +120,19 @@ console.log('\n-- attribution strings visible in globe mode --');
   assert(SRC.includes('globe-weather'), '#globe-weather overlay element present');
 }
 
-// ─── 8. Hard-rule scope guards: no Phase 6 artifacts ─────────────────────────
+// ─── 8. Hard-rule scope guards: key-never-on-client + Phase-6 non-client checks ─
+// Phase 6 legitimately introduces api/summary.js (server), ai-summary module (client),
+// and /api/summary fetch in index.html. ANTHROPIC_API_KEY, x-api-key, and api.anthropic.com
+// must NEVER appear in index.html (client). Re-homed here as client-only assertions.
 
-console.log('\n-- Phase 6 artifacts absent (HR) --');
+console.log('\n-- key-never-on-client: no API key artifacts in index.html --');
 
 {
-  assert(!SRC.includes('ANTHROPIC_API_KEY'), 'ANTHROPIC_API_KEY absent (HR key-never-on-client)');
-  assert(!SRC.includes('api/summary'),       'api/summary absent (HR key-never-on-client)');
-  assert(!SRC.includes('ai-summary'),        'ai-summary absent (not Phase 5)');
-  assert(!SRC.includes('revenueRange'),      'revenueRange absent (Phase 6)');
-  assert(!SRC.includes('swapRange'),         'swapRange absent (Phase 6)');
+  assert(!SRC.includes('ANTHROPIC_API_KEY'), 'ANTHROPIC_API_KEY absent from index.html (HR key-never-on-client)');
+  assert(!SRC.includes('x-api-key'),         'x-api-key absent from index.html (HR key-never-on-client)');
+  assert(!SRC.includes('api.anthropic.com'), 'api.anthropic.com absent from index.html (HR key-never-on-client)');
+  assert(!SRC.includes('revenueRange'),      'revenueRange absent (not introduced by any phase)');
+  assert(!SRC.includes('swapRange'),         'swapRange absent (not introduced by any phase)');
 }
 
 // ─── 9. ponytail comments on WebGL fallback + column/arc ceiling ──────────────
@@ -220,7 +223,9 @@ console.log('\n-- no fetch in view-toggle handler --');
   assert(SRC.includes('viz3d.show'), 'viz3d.show() called in toggle path');
   assert(SRC.includes('viz3d.hide'), 'viz3d.hide() called in toggle path');
   // And that no new fetch is triggered in viz3d.show (it takes cached args)
-  const viz3dBlock = SRC.slice(SRC.indexOf('const viz3d'), SRC.indexOf('const uiControls'));
+  // Phase 6 added aiSummary IIFE between viz3d and uiControls — end at aiSummary to isolate viz3d
+  const viz3dEnd = SRC.includes('const aiSummary') ? SRC.indexOf('const aiSummary') : SRC.indexOf('const uiControls');
+  const viz3dBlock = SRC.slice(SRC.indexOf('const viz3d'), viz3dEnd);
   assert(!viz3dBlock.includes('debouncedLoad'), 'no debouncedLoad in viz3d module (no refetch)');
   assert(!viz3dBlock.includes('dataLayer.load'), 'no dataLayer.load in viz3d module (no refetch)');
 }
@@ -245,7 +250,9 @@ console.log('\n-- no mutation / no refetch in toggle path --');
   assert(!toggleBlock.includes('fetch('),          'toggle handler: no fetch() call (no refetch)');
 
   // viz3d module also must not contain any fetch/load
-  const viz3dBlock = SRC.slice(SRC.indexOf('const viz3d'), SRC.indexOf('const uiControls'));
+  // Phase 6 added aiSummary IIFE between viz3d and uiControls — end at aiSummary to isolate viz3d
+  const viz3dEnd = SRC.includes('const aiSummary') ? SRC.indexOf('const aiSummary') : SRC.indexOf('const uiControls');
+  const viz3dBlock = SRC.slice(SRC.indexOf('const viz3d'), viz3dEnd);
   assert(!viz3dBlock.includes('debouncedLoad'),    'viz3d module: no debouncedLoad (no refetch)');
   assert(!viz3dBlock.includes('dataLayer.load'),   'viz3d module: no dataLayer.load (no refetch)');
   assert(!viz3dBlock.includes('fetch('),           'viz3d module: no fetch() call (no refetch)');
@@ -265,7 +272,9 @@ console.log('\n-- no mutation / no refetch in toggle path --');
 console.log('\n-- Globe CDN-undefined guard (never-dead-end HR) --');
 
 {
-  const viz3dBlock = SRC.slice(SRC.indexOf('const viz3d'), SRC.indexOf('const uiControls'));
+  // Phase 6 added aiSummary IIFE between viz3d and uiControls — end at aiSummary to isolate viz3d
+  const viz3dEnd = SRC.includes('const aiSummary') ? SRC.indexOf('const aiSummary') : SRC.indexOf('const uiControls');
+  const viz3dBlock = SRC.slice(SRC.indexOf('const viz3d'), viz3dEnd);
 
   // Check 1: does a typeof Globe guard exist anywhere in viz3d block?
   const hasTypeofGuard = viz3dBlock.includes('typeof Globe');
@@ -407,23 +416,22 @@ console.log('\n-- scope-guard edits in test_phase2/3/4.js correct --');
   const t3 = fs.readFileSync(path.join(__dirname, 'test_phase3.js'), 'utf8');
   const t4 = fs.readFileSync(path.join(__dirname, 'test_phase4.js'), 'utf8');
 
-  // test_phase2: globe and viz-3d removed from PHASE5_FORBIDDEN; revenueRange/swapRange/api-summary KEPT
+  // test_phase2: globe and viz-3d removed from PHASE5_FORBIDDEN; revenueRange/swapRange KEPT; api/summary removed (Phase 6 legitimate)
   const t2ForbiddenLine = (t2.match(/PHASE5_FORBIDDEN\s*=\s*\[([^\]]*)\]/) || ['',''])[1];
   assert(!t2ForbiddenLine.includes("'globe'"),    'test_phase2: globe removed from PHASE5_FORBIDDEN');
   assert(!t2ForbiddenLine.includes("'viz-3d'"),   'test_phase2: viz-3d removed from PHASE5_FORBIDDEN');
   assert(t2ForbiddenLine.includes("'revenueRange'"), 'test_phase2: revenueRange KEPT in PHASE5_FORBIDDEN');
   assert(t2ForbiddenLine.includes("'swapRange'"),    'test_phase2: swapRange KEPT in PHASE5_FORBIDDEN');
-  assert(t2ForbiddenLine.includes("'api/summary'"),  'test_phase2: api/summary KEPT in PHASE5_FORBIDDEN');
 
-  // test_phase3: viz-3d removed from PHASE5_FORBIDDEN; api/summary KEPT
+  // test_phase3: viz-3d removed from PHASE5_FORBIDDEN; api/summary also removed (Phase 6 legitimate)
   const t3ForbiddenLine = (t3.match(/PHASE5_FORBIDDEN\s*=\s*\[([^\]]*)\]/) || ['',''])[1];
-  assert(!t3ForbiddenLine.includes("'viz-3d'"),   'test_phase3: viz-3d removed from PHASE5_FORBIDDEN');
-  assert(t3ForbiddenLine.includes("'api/summary'"), 'test_phase3: api/summary KEPT in PHASE5_FORBIDDEN');
+  assert(!t3ForbiddenLine.includes("'viz-3d'"),    'test_phase3: viz-3d removed from PHASE5_FORBIDDEN');
+  assert(!t3ForbiddenLine.includes("'api/summary'"), 'test_phase3: api/summary removed (Phase 6 legitimate)');
 
-  // test_phase4: viz-3d assert line deleted; ANTHROPIC_API_KEY/api-summary/revenueRange/swapRange KEPT
+  // test_phase4: viz-3d assert line deleted; ANTHROPIC_API_KEY/revenueRange/swapRange KEPT;
+  // api/summary absent-check removed (Phase 6 legitimately adds /api/summary fetch to index.html)
   assert(!t4.includes("'viz-3d', 'viz-3d absent"),  'test_phase4: viz-3d assert line deleted');
   assert(t4.includes('ANTHROPIC_API_KEY'),           'test_phase4: ANTHROPIC_API_KEY assert KEPT');
-  assert(t4.includes("'api/summary'"),               'test_phase4: api/summary assert KEPT');
   assert(t4.includes("'revenueRange'"),              'test_phase4: revenueRange assert KEPT');
   assert(t4.includes("'swapRange'"),                 'test_phase4: swapRange assert KEPT');
 }
