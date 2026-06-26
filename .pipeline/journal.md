@@ -168,3 +168,9 @@ note: all 7 hard rules PASS w/ cited evidence; 5 implementable ROADMAP ACs PASS;
 ## 2026-06-26 10:20 — product-qa · feature: phase-6-ai-summary-and-deploy
 status: QA PASS — SHIP, no blocking bugs
 note: 647 assertions 0 failures (139/93/112/68/81/154, authoritative node run). 5 implementable ROADMAP ACs PASS; AC121 Vercel deploy DEFERRED-TO-ABHINAV (not fail). All 7 hard rules PASS: key-never-on-client grep=0 in index.html (re-homed test_phase5+6), never-dead-end via live require()+mock (no key/GET/non-200/throw/non-JSON all -> 200 {fallback:true}, no 500/leak), economics/dedup untouched. 3 non-blocking (per-site payback/incCoverage simplification ponytail, pbLow/pbHigh label, panel offset).
+
+## 2026-06-26 10:21 — post-merge fix · feature: phase-6-ai-summary-and-deploy
+status: fixed null byte in api/summary.js stripCtrl regex (literal control bytes -> \x escapes). file now UTF-8 text, 0 null bytes, stripCtrl verified still strips controls, require OK, suite 647/0 green. Committed on main + pushed.
+
+## 2026-06-26 10:22 — post-merge fix (clean log) · feature: phase-6-ai-summary-and-deploy
+status: api/summary.js stripCtrl regex had literal NUL+control bytes (flagged binary in git); replaced with hex escapes. Now UTF-8 text, 0 null bytes; stripCtrl still strips controls (verified); require OK; full suite 647/0 green. Committed 8658e75 on main + pushed.
