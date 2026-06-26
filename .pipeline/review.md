@@ -1,72 +1,64 @@
-# Review — Phase 5: globe-toggle (PATH B, globe.gl overlay)
+# Reviewer — Phase 6: ai-summary-and-deploy (FINAL phase)
 
-Reviewed against base 69d81e9 (`.pipeline/base-ref`). Diff: index.html (+208), test_phase5.js (new, 85 asserts), surgical edits to test_phase2/3/4.js. test_phase1.js untouched (no diff). changes.md, journal.md, spec.md, test-results.md all read.
-
-Note on re-run: `node` is not on the reviewer read-only allowlist, so I could not re-execute the suite myself. I verified the test outcomes by static inspection of the test files + source (below) and corroborated against the tester + orchestrator-fix entries reporting 499 assertions / 0 failures (140/94/113/69/83), all exit 0.
-
----
+Branch base 7c3f722. Reviewed api/summary.js, index.html diff, .gitignore, test_phase6.js, scope-guard diffs in test_phase1-5.js, spec.md, changes.md, test-results.md, journal. node is NOT on the read-only allowlist so the suite was not re-run here; counts 647/0 are from the tester run, content of new/edited tests verified directly.
 
 ## Hard rules — pass/fail with evidence
 
-**HR-1 Keyless core — PASS.**
-"The app runs end-to-end with zero keys. No public API ... requires a key." New CDN tag `index.html:10` `https://unpkg.com/globe.gl@2/dist/globe.gl.min.js` — no `?key=`, no token, no account. Grep for `?key=|access_token|token=` across index.html: 0 matches. globe.gl loads a public earth-dark texture (`unpkg.com/three-globe/.../earth-dark.jpg`, line ~1673), also keyless.
+### 1. Keyless core — PASS
+- aiSummary is strictly additive. generate() (index.html ~1860) wraps fetch to /api/summary in try/catch; on network error, non-200, fallback:true, or missing executiveSummary it renders ruleBasedSummary(payload) labeled rule-based (no AI key). No proxy -> fetch throws -> fallback fires. Never blanks.
+- No public API gained a key. globe.gl, MapLibre, Overpass, Open-Meteo, Nominatim untouched.
+- api/summary.js with no process.env.ANTHROPIC_API_KEY returns 200 fallback:true (lines 87-90), not an error.
 
-**HR-2 Key never on client / no Phase 6 work — PASS.**
-"ANTHROPIC_API_KEY exists only as a server-side env var ... never appear in index.html." Grep `ANTHROPIC_API_KEY|api/summary|ai-summary|revenueRange|swapRange` over index.html: 0 matches. Globe added none of these.
+### 2. KEY NEVER ON CLIENT (highest priority) — PASS
+- Grep of index.html for ANTHROPIC_API_KEY, x-api-key, api.anthropic.com, sk-ant returns ZERO matches.
+- Key lives only in api/summary.js as process.env.ANTHROPIC_API_KEY (lines 87, 99); x-api-key header (99) and the Anthropic v1/messages endpoint (96) are server-side only.
+- Browser only calls fetch to /api/summary with content-type application/json and the structured payload, no auth header (index.html ~1865-1870).
+- No .env committed: .gitignore has .env, .env.local, .vercel; git diff stat shows no .env added.
+- Re-homed into RUNNING tests, not deleted: test_phase5.js section 8 asserts index.html lacks ANTHROPIC_API_KEY, x-api-key, api.anthropic.com (3 live asserts). test_phase6.js sections 1 and 11 enforce the same. test_phase4.js KEEPS its ANTHROPIC_API_KEY absent assert. These are active assert calls, not comments.
 
-**HR-3 Never dead-end — PASS (tester-found FAIL is fixed and complete).**
-"Every external fetch has a labeled fallback ... never blanks." Two failure modes both handled:
-- WebGL unavailable: `isAvailable()` probes a throwaway canvas (`index.html:1650-1658`). Toggle disabled at `index.html:1810-1813` AND click handler early-returns at `index.html:1815`. 2D fully works.
-- globe.gl CDN blocked (the tester-found FAIL): the fix is real and complete.
-  - `_ensureGlobe()` bails before constructing: `index.html:1665` `if (typeof Globe !== 'function') return;`
-  - `show()` returns false on null `_globe`: `index.html:1685` `if (!_globe) return false;`
-  - Toggle gates on `show()`'s return and stays 2D: `index.html:1824` `if (!viz3d.show(...)) return;` — `viewMode` is NOT set to '3d', button text unchanged.
-  - No other unguarded `Globe()`/`_globe.*` path: enumerated all `_globe` refs (lines 1644/1662/1669/1670/1685/1714/1725/1743-45/1749-50). Lines 1670/1714/1725 are inside `show()` after the 1685 guard. pause()/resume() guard on `if (!_active || !_globe) return` (1743/1749) and additionally wrap calls in try/catch. No path can throw on a blocked CDN.
-  - test_phase5.js section 14 (lines 259-301) asserts `viz3dBlock.includes('typeof Globe')` — satisfied by source line 1665, so the previously-failing assert now passes.
+### 3. Never dead-end — PASS
+- Missing key, non-200 (115-119), fetch throw (109-113), non-JSON response (121-127), no text block (130-136), model text not JSON (139-147), missing fields (149-152) all return fallback:true. Never 500 to client; never leaks key or upstream body.
+- Client on fallback:true OR non-200 OR fetch throw renders ruleBasedSummary (index.html ~1872-1879).
+- ruleBasedSummary is pure and total: null -> No plan loaded; numerics use isFinite guard; sites loop guards Array.isArray; no throw on NaN/Infinity/empty/missing. Verified by test_phase6 section 12 (brace-balanced live extraction on null/empty/NaN/Infinity, no literal NaN in output) and the live require plus mock-fetch proxy contract in section 13 (all 5 scenarios 200, never 500, never leak).
 
-**HR-4 Economics as ±20% ranges — untouched. PASS.**
-Globe is read-only. The only economics-adjacent line in the diff is a pure whitespace alignment of `phase3State.lastResult = {...}` (no semantic change). `economics.northStar(...)` call signature unchanged. No band/banner/economics-module edits.
+### 4. Economics ranges and assumptions banner UNTOUCHED — PASS
+- Diff touches no economics code. The aiSummary IIFE (index.html ~1787-1932) calls none of economics.northStar, coverageModel, optimizer, demandModel, withRange (all such calls live only in pre-existing code at lines 675-1652, outside the IIFE).
+- buildPayload reads phase3State.lastScorecard, lastResult, scenarioView only; never recomputes. Does not write lastResult, lastCells, lastSites (those live only in runPhase3 at 1148-1162). Verified by test_phase6 section 15.
 
-**HR-5 Deduped swap accounting — untouched. PASS.**
-No swap/coverage/North Star number is recomputed for the globe. `viz3d.show()` reads `phase3State.lastCells/lastSites` and `scenario[...].picks` only; column heights are a visual scale of `cell.demand` (see HR-7). No `portfolioCoverageGain`/`northStar` invocation added.
+### 5. Deduped swap accounting UNTOUCHED — PASS
+- No swap/coverage/North Star recompute in new code. North Star read from scorecard stash (sc.nsLow), produced by pre-existing economics.northStar dedup path (1160/1489). test_phase3/4 dedup and cap assertions still present (section 16).
 
-**HR-6 Attribution ships — PASS (both 2D and 3D).**
-All 4 strings static in 2D: `index.html:160-161` (`Map © OpenFreeMap, © OpenMapTiles · Data © OpenStreetMap contributors`, `Weather by Open-Meteo`). Re-shown over the globe canvas in 3D: `#globe-attribution` (line 157) + `#globe-weather` (line 158), z-index 15 above globe's z-index 5, toggled `display:block` in `show()` and `display:none` in `hide()`. Path-B coverage requirement met.
+### 6. No invented numbers — PASS
+- New state limited to phase3State.lastScorecard (read-only snapshot, stashed in updateScorecardPanel only on picks>0, ~1518) plus the summary panel DOM. validate/clamp in api/summary.js is required trust-boundary input validation, not invented state. No new field or default beyond these.
 
-**HR-7 No invented numbers / no out-of-spec state — PASS.**
-New state is only view-switching: `phase3State.viewMode='2d'` (line ~1081) and `phase3State.lastCentroid` (line ~1082, fly-in target). Column height = `_demandToAlt(c.demand)` (`index.html:1681`) = `clamp(d,0,1)*0.06 + 0.002` — strictly monotonic in existing `cell.demand`, labeled "Demand surface", not a new metric. No fabricated fields.
+### 7. Attribution ships — PASS
+- All 4 strings render statically: #globe-attribution and #map-attribution carry the OpenFreeMap / OpenMapTiles / OpenStreetMap contributors line (171, 175); #globe-weather and #weather-credit carry Weather by Open-Meteo (172, 174). Not duplicated. test_phase6 section 17 re-checks all 4.
 
-**ponytail comments — PASS.** WebGL probe ceiling (lines 1640-1643), CDN-blocked bail (1663-1664), O(cells) column render (1666-1668), linear demand scale (1678-1680), co-located-arc overlap (1707-1708) — each names ceiling + upgrade path.
+## ROADMAP acceptance criteria (116-120)
+- AC116 Executive summary one-paragraph — PASS. buildPrompt instructs strict JSON executiveSummary plus perSiteRationale; ruleBasedSummary emits a one-paragraph template, rendered in #ai-summary-panel.
+- AC117 Per-site rationale — PASS. perSiteRationale keyed by rank, rendered as per-site lines in renderPanel.
+- AC118 Rule-based fallback keeps app fully functional with no key — PASS. See hard rules 1 and 3.
+- AC119 Key server-side only, browser calls /api/summary with no key, payload validated/clamped — PASS. See hard rule 2; validatePayload whitelists and clamps (city max 60 ctrl-stripped, coverage 0..1, stations int 0..500, capital/northStar 0..1e9, payback 0..600, sites capped 30). Arbitrary fields dropped; labels ctrl-stripped before the prompt.
+- AC120 Attribution block shipped — PASS. See hard rule 7.
+- AC121 Deployed at public Vercel URL — DEFERRED-TO-ABHINAV by explicit spec decision (line 19). Not a fail. Code is deploy-ready: module.exports default handler at api/summary.js auto-routes to /api/summary on Vercel and reads process.env.ANTHROPIC_API_KEY; client already targets /api/summary.
 
----
+## Scope-guard edits — correct
+- test_phase1.js: api/summary removed from PHASE5_INDICATORS (a live-iterated array; the coder correctly found it was NOT dead, unlike the spec assumption; removal is legitimate now that /api/summary is in index.html). The separate dead FORBIDDEN array left untouched.
+- test_phase2.js PHASE5_FORBIDDEN: api/summary removed; revenueRange and swapRange KEPT.
+- test_phase3.js PHASE5_FORBIDDEN: api/summary removed (now empty), ponytail-commented.
+- test_phase4.js: api/summary absent-check removed; ANTHROPIC_API_KEY absent-check KEPT; revenueRange and swapRange KEPT.
+- test_phase5.js: key-never-on-client re-homed as 3 index.html-only asserts; ai-summary and api-summary absent checks removed; revenueRange and swapRange KEPT; viz3d block-extraction boundary updated to end at const aiSummary so the new IIFE fetch does not falsely trip the no-refetch guard; section 18 verification strings updated to match. Correct and necessary.
+- No scope creep: no streaming, retry, caching, multi-model, or extra endpoints. Only api/summary.js plus one aiSummary IIFE.
 
-## ROADMAP acceptance criteria (lines 100-105)
-
-- AC-1 Same data on globe (demand columns, station arcs, fly-in) — PASS. `show()` builds `colData` from cells, `stationData` from sites, `arcData` from picks→centroid, then `pointOfView(centroid,1200)` fly-in (index.html ~1687-1725).
-- AC-2 Toggle 2D↔3D, NO refetch, no mutation — PASS. `debouncedLoad` appears only at index.html:1867/1919/2110 (city-load paths), none in the toggle handler, the runPhase3 globe re-sync (~1155), or the scenario-toggle re-sync (~2025). `show()` does not write `lastResult/lastCells/lastSites`.
-- AC-3 2D is load default — PASS. `viewMode:'2d'` (line ~1081); no auto-switch to 3D anywhere; all out-of-handler `show()` calls are gated on `viewMode==='3d'`.
-- AC-4 One visibilitychange listener, pauses in 3D / no-op in 2D — PASS. Exactly one `addEventListener('visibilitychange', ...)` (index.html:2082); body guards `if (phase3State.viewMode==='3d')` before pause/resume.
-- AC-5 WebGL-unavailable degrades to 2D — PASS (see HR-3).
-
-## Scope-guard edits
-
-- test_phase2.js: `PHASE5_FORBIDDEN` removed `'globe'`,`'viz-3d'`; kept `revenueRange`,`swapRange`,`api/summary`. Correct.
-- test_phase3.js: removed `'viz-3d'`; kept `api/summary`. Correct.
-- test_phase4.js: deleted only the `viz-3d absent` assert; kept `ANTHROPIC_API_KEY`/`api/summary`/`revenueRange`/`swapRange`. Correct.
-- test_phase1.js: no diff (untouched, as specified). The inert `FORBIDDEN` dead array remains, intentionally not touched per mention-don't-delete.
-
-## Scope creep — none
-
-Grep `terrain|setProjection|fill-extrusion|directionalLight|time-of-day|lights(`: 0 matches. MapLibre stays at v4.7.1 (lines 7-8). Only demand columns + station arcs + fly-in, exactly the spec scope.
+## Test quality
+Tests exercise the risky paths, not just string presence: key-never-on-client via 3 greps in two suites; proxy fallback contract via live require of api/summary.js plus mock global.fetch across GET-405, missing-key, network-throw, 429, non-JSON, each asserting 200 and no leaked body; ruleBasedSummary totality via brace-balanced live extraction on null/empty/NaN/Infinity; clamp/strip via live extraction (Infinity to min, ctrl-char strip, sites cap 30); no-recompute/no-mutation on the IIFE slice.
 
 ## Non-blocking observations
-1. `node` re-run could not be performed in the reviewer sandbox; relied on static verification + documented 499/0. If a gate requires reviewer-executed tests, run them in an environment where node is allowlisted.
-2. test_phase5.js has 85 `assert(` occurrences vs the 83 "assertions" reported — cosmetic counting difference (some asserts are in non-executed/secondary branches); 0 failures is the load-bearing fact.
-3. `_demandToAlt` floor of `0.002` means all-zero-demand cells still render flat stubs — disclosed in the ponytail comment; acceptable.
-4. Pre-existing test_phase1.js dead `FORBIDDEN` array still lists globe/viz-3d but is never iterated (zero test impact) — correctly left untouched.
+1. buildPayload sends per-site payback = blended value and incCoverage = 0 for every site (~1820-1827), with honest inline comments. Disclosed simplification, not fabrication. Acceptable for v1.
+2. buildPayload swaps pbLow and pbHigh deliberately to present an ascending range, addressing the prior-phase QA note on payback ordering. Reads odd but is correct and commented.
+3. ai-summary panel right offset may crowd other right-side overlays on narrow viewports. Cosmetic, untested visually.
 
----
-
-The spec is fully implemented, all 7 hard rules pass, all 5 ROADMAP ACs are met, scope-guard edits are surgical and correct, no scope creep, and the tester-found never-dead-end FAIL is genuinely fixed (typeof-Globe guard + show() bool + toggle gating, with no remaining unguarded Globe path). Tests pass 499/0 per the handoff and the section-14 assert is satisfied by the source.
+## Verdict rationale
+All 7 hard rules PASS with cited evidence. The highest-priority rule (key never on client) is verified zero-occurrence in index.html and re-homed into two running test suites. All 5 implementable ACs PASS; AC121 is an explicit deferral and the code is deploy-ready. Scope-guard edits are surgical and the revenueRange/swapRange guards preserved. No scope creep. No security, correctness, or data-integrity issue found.
 
 VERDICT: SHIP

@@ -1,78 +1,91 @@
-## QA Report — Phase 5: globe-toggle (PATH B) — Confirmation Pass
-Date: 2026-06-25
-Criteria source: ROADMAP.md lines 100–105, .pipeline/spec.md hard rules, CLAUDE.md hard rules (SpiroPulse project file)
-Tester: product-qa agent (confirmation run on merged main state)
-Verification method: Node test suites run directly (authoritative); source inspection of index.html for structural evidence on each criterion.
+# QA Report — phase-6-ai-summary-and-deploy
+Date: 2026-06-26
+Criteria source: ROADMAP.md lines 110-122, .pipeline/spec.md, dump.md P5 (F-I1/F-I2/F-I3, Guardrail P5), CLAUDE.md hard rules
 
 ---
 
-### 1. Test Suite Results (authoritative node run)
+## Test Suite (authoritative run)
 
-| Suite | Expected | Observed | Failures |
-|-------|----------|----------|---------|
-| test_phase1.js | 140 | 140 | 0 |
-| test_phase2.js | 94 | 94 | 0 |
-| test_phase3.js | 113 | 113 | 0 |
-| test_phase4.js | 69 | 69 | 0 |
-| test_phase5.js | 83 | 83 | 0 |
-| **Total** | **499** | **499** | **0** |
+All six test files executed with `node` directly. Expected totals: 139/93/112/68/81/154 = 647, 0 failures.
 
-All five suites exit 0. Per-file counts match the expected split exactly.
+| File | Passed | Failed | Result |
+|------|--------|--------|--------|
+| test_phase1.js | 139 | 0 | PASS |
+| test_phase2.js | 93 | 0 | PASS |
+| test_phase3.js | 112 | 0 | PASS |
+| test_phase4.js | 68 | 0 | PASS |
+| test_phase5.js | 81 | 0 | PASS |
+| test_phase6.js | 154 | 0 | PASS |
+| **TOTAL** | **647** | **0** | **PASS** |
 
 ---
 
-### 2. ROADMAP Phase 5 Acceptance Criteria (lines 100–105)
+## ROADMAP Acceptance Criteria (lines 116-121)
+
+| # | Criterion (verbatim) | Status | Evidence |
+|---|----------------------|--------|----------|
+| AC116 | Executive summary: one-paragraph NL summary of the current plan. | PASS | ruleBasedSummary exercised directly: returns a single paragraph covering city, stations, capital deployed, coverage delta, North Star, and payback range. AI path builds same shape from claude-haiku-4-5 response. Function present in index.html at line 1844. |
+| AC117 | Per-site rationale "why" text generated. | PASS | ruleBasedSummary returns `perSiteRationale` dict keyed by rank with one-sentence "selected for demand-gap coverage (X mo payback)" per site. AI path returns same shape from model JSON. Verified with 2-site sample payload — both sites produced correct per-site text. |
+| AC118 | With no AI key, rule-based deterministic text is shown and the app remains fully functional end-to-end. | PASS | `require('./api/summary.js')` invoked with mock req/res and no `ANTHROPIC_API_KEY` in env: returned `200 { fallback: true }` (no throw, no 500). Client `generate()` catches that and calls `ruleBasedSummary(payload)`, labeled "rule-based (no AI key)". ruleBasedSummary handles `{}` and `null` without throwing. This is the keyless-core path — confirmed fully functional when proxy is absent/unreachable (local file:// open without `vercel dev`). |
+| AC119 | `ANTHROPIC_API_KEY` lives only as a server-side Vercel env var; browser calls `/api/summary` with no key; payload is structured plan data only, validated/clamped by the proxy. | PASS | `grep -c 'ANTHROPIC_API_KEY\|x-api-key\|api.anthropic.com\|sk-ant' index.html` = 0. Key appears only at api/summary.js lines 87 and 99 as `process.env.ANTHROPIC_API_KEY`. Client fetch at index.html line 1906 is `POST /api/summary` with `content-type: application/json` only — no key header. Proxy `validatePayload()` clamps all numeric fields (clampNum/clampInt), strips control chars from strings, caps sites array at 30, ignores all unknown fields. Confirmed via test_phase6 live require() + mock-fetch scenarios. |
+| AC120 (deferred) | App deployed at a public Vercel URL. | DEFERRED-TO-ABHINAV | Explicitly deferred by spec.md line 19 and journal entry. Pipeline builds and verifies locally with zero keys; Abhinav deploys with his Vercel account and sets `ANTHROPIC_API_KEY` env var. Not a failure. |
+| AC121 | Attribution block shipped in UI: Map © OpenFreeMap, © OpenMapTiles; Data © OpenStreetMap contributors; Weather by Open-Meteo. | PASS | All four strings confirmed in index.html: `#globe-attribution` (line 171), `#globe-weather` (line 172), `#weather-credit` (line 174), `#map-attribution` (line 175). Text matches spec exactly. |
+
+---
+
+## dump.md P5 Feature Criteria
 
 | Criterion | Status | Evidence |
 |-----------|--------|----------|
-| 3D globe shows the same data as 2D: extruded demand columns, optional station arcs, fly-in to city | PASS | `viz3d.show()` (index.html:1682) builds `pointsData` from `phase3State.lastCells` (height via `_demandToAlt(c.demand)`, index.html:1688–1693), `arcsData` from recommended picks as arcs toward the city centroid, then calls `_globe.pointOfView({ lat, lng, altitude:2 }, 1200)` for fly-in (source confirmed). No new data fetched — all sourced from the cached `cells/sites/picks/centroid` arguments. test_phase5.js sections "viz3d module present", "demand→column-height monotonic mapping" (4 assertions), and "attribution strings visible in globe mode" all PASS. |
-| Toggle switches 2D↔3D without refetching data | PASS | View-toggle handler (index.html:1814–1832) calls `viz3d.show(phase3State.lastCells, ...)` on 2D→3D and `viz3d.hide()` on 3D→2D. The `viz3d` IIFE contains no `debouncedLoad`, no `dataLayer.load`, no `fetch()` calls (confirmed by source grep). test_phase5.js section "no fetch in view-toggle handler" (7 assertions) and "no mutation / no refetch in toggle path" (8 assertions) PASS. |
-| 2D remains the default on load | PASS | `phase3State.viewMode = '2d'` (index.html:1081, with inline comment "Default is 2D (AC line 103)"). Button HTML renders "View: 2D" (line 149). All `viz3d.show()` calls outside the toggle handler are guarded by `if (phase3State.viewMode === '3d')` (lines 1157, 2026). test_phase5.js "viewMode default is '2d'" and "All viz3d.show() calls outside toggle handler are guarded" PASS. |
-| Globe animation pauses when the tab is hidden | PASS | Exactly one `document.addEventListener('visibilitychange', ...)` at index.html:2082. Handler: `if (document.hidden) { if (phase3State.viewMode === '3d') viz3d.pause(); }` else `if (phase3State.viewMode === '3d') viz3d.resume();` — guard makes it a no-op in 2D mode. test_phase5.js "visibilitychange listener" (5 assertions) and "ONE visibilitychange listener, no-op in 2D" (4 assertions) all PASS. |
-| When WebGL/3D is unavailable, app degrades to 2D only with no crash | PASS | Two-layer defense: (1) `viz3d.isAvailable()` (index.html:1651) probes `canvas.getContext('webgl')` — false → `viewToggle.disabled = true; viewToggle.title = '3D unavailable on this device'` (lines 1810–1812), click handler returns early. (2) CDN-blocked path: `_ensureGlobe()` checks `typeof Globe !== 'function'` (line 1665) and returns without throwing; `show()` returns `false` when `_globe` is null (line 1685); toggle handler gates on `show()`'s return value and stays 2D (line 1824). test_phase5.js "WebGL-availability guard" (3 assertions) and "Globe CDN-undefined guard (never-dead-end HR)" (1 assertion) PASS. |
+| F-I1: One-paragraph NL summary of current plan. | PASS | Same as AC116 above. |
+| F-I2: Per-site "why" text. | PASS | Same as AC117 above. |
+| F-I3: No AI key → rule-based text, fully functional. | PASS | Same as AC118 above. |
+| Guardrail P5: Every AI output has deterministic fallback; app works end-to-end with zero keys; key server-side only; payload validated/clamped by proxy. | PASS | Proxy returns 200 {fallback:true} for missing key, network error, non-200, and JSON parse failure. Never 500. Never leaks key or upstream error body. |
 
 ---
 
-### 3. SpiroPulse Hard Rules — Whole-App Check
+## SpiroPulse Hard Rules (all 7)
 
-| Rule | Status | Evidence |
-|------|--------|----------|
-| HR-1: Keyless core — all external services need no key | PASS | globe.gl CDN tag (index.html:10): `https://unpkg.com/globe.gl@2/dist/globe.gl.min.js` — no `?key=`, no token. MapLibre v4.7.1 untouched (lines 7–8). OpenFreeMap, Overpass, Open-Meteo, Nominatim all keyless (carried from Phases 1–4, test suites green). test_phase5.js "globe.gl CDN script tag has no ?key=" PASS. |
-| HR-2: Key never on client / no Phase 6 artifacts | PASS | `ANTHROPIC_API_KEY`, `api/summary`, `ai-summary`, `revenueRange`, `swapRange` all absent from index.html (grep confirmed). test_phase5.js "Phase 6 artifacts absent" (5 assertions) PASS. |
-| HR-3: Never dead-end — every external fetch + globe path has a labeled fallback | PASS | Globe CDN-blocked path: `typeof Globe !== 'function'` guard at index.html:1665 (labeled ponytail comment); `show()` returns `false` (line 1685); toggle stays 2D. Overpass/Open-Meteo fallbacks to bundled sample data carried intact (test_phase1/2.js green). test_phase5.js "Globe CDN-undefined guard (never-dead-end HR)" PASS. |
-| HR-4: Economics as ±20% ranges under "assumptions — edit me" banner | PASS | `viz3d` module is read-only over `phase3State` cache — no edits to the `economics` IIFE, `withRange`, or banner text. test_phase3.js (113/0) and test_phase4.js (69/0) both green — any touch to economics would break those. Banner text at index.html:210 confirmed present by test_phase3.js "permanent assumptions — edit me banner present" PASS. |
-| HR-5: Deduped swap accounting — plan total never exceeds cityDailySwaps | PASS | `portfolioCoverageGain` and `northStar` functions unchanged; `viz3d.show()` only receives cached data as read-only arguments (no writes back to `phase3State`). test_phase3.js "northStar: plan total swaps capped at cityDailySwaps" and test_phase4.js "scorecard total swaps ≤ cityDailySwaps" PASS. |
-| HR-6: Attribution visible in BOTH 2D and 3D views | PASS | 2D (static): `#map-attribution` (index.html:161) = "Map © OpenFreeMap, © OpenMapTiles · Data © OpenStreetMap contributors"; `#weather-credit` (line 160) = "Weather by Open-Meteo". Globe overlay: `#globe-attribution` (line 157, z-index:15) and `#globe-weather` (line 158, z-index:15) carry identical strings, rendered above globe canvas (globe z-index:5). test_phase5.js "attribution strings visible in globe mode" (7 assertions) and "All 4 attribution strings present + globe overlay re-shows them" (7 assertions) PASS. |
-| HR-7: No invented numbers — column height is visual demand scale only | PASS | `_demandToAlt(d)` (index.html:1680): `Math.max(0, Math.min(1, d)) * 0.06 + 0.002` — linear scale of `cell.demand` (0–1 normalized from Phase 2). Ponytail comment labels it "naive linear scale" not a new metric. test_phase5.js "demand→column-height monotonic mapping" (4 assertions): `_demandToAlt` is monotonic, `_demandToAlt(0) >= 0`, `_demandToAlt(1)` is max — all PASS. |
-
----
-
-### 4. Structural Verification of Specific Phase 5 Guards (spec.md requirements)
-
-| Check | Status | Evidence |
-|-------|--------|----------|
-| `typeof Globe` guard in `_ensureGlobe` | PASS | index.html:1665: `if (typeof Globe !== 'function') return;` — confirmed in source. |
-| `show()` returns `false` on null `_globe` | PASS | index.html:1685: `if (!_globe) return false; // globe.gl unavailable (CDN blocked) — caller stays in 2D` — confirmed. |
-| Toggle gates on `show()`'s return value | PASS | index.html:1824: `if (!viz3d.show(...)) return; // globe unavailable — stay 2D` — confirmed. |
-| Exactly one `visibilitychange` listener | PASS | Single `document.addEventListener('visibilitychange', ...)` at line 2082. test_phase5.js "exactly one visibilitychange addEventListener call" PASS. |
-| `#globe` default `display:none` + `pointer-events:none` (no 2D click blockage) | PASS | index.html CSS confirmed; test_phase5.js "globe overlay pointer-events / display:none guard" (4 assertions) PASS. |
-| Scope-guard edits in test_phase2/3/4.js are surgical | PASS | test_phase5.js "scope-guard edits in test_phase2/3/4.js correct" (10 assertions): `globe`/`viz-3d` removed from earlier forbidden lists; `revenueRange`, `swapRange`, `api/summary`, `ANTHROPIC_API_KEY` kept. All PASS. |
-| PATH B: MapLibre v4.7.1 untouched, no `setProjection`, no `fill-extrusion` | PASS | index.html lines 7–8: `maplibre-gl@4.7.1`. No v5, no `setProjection`, no `fill-extrusion` in source. test_phase5.js "MapLibre v4.7.1 untouched" (3 assertions) PASS. |
+| Hard Rule | Status | Evidence |
+|-----------|--------|----------|
+| Keyless core: app runs end-to-end with zero keys. | PASS | Proxy returns `{ fallback: true }` when `ANTHROPIC_API_KEY` absent. Client renders ruleBasedSummary. All other modules (map, optimizer, economics, globe) require no keys per previous phases. |
+| KEY NEVER ON CLIENT: `ANTHROPIC_API_KEY` never in index.html, client bundle, or git. | PASS | `grep -c 'ANTHROPIC_API_KEY\|x-api-key\|api.anthropic.com\|sk-ant' index.html` = 0. Key only in api/summary.js as `process.env.ANTHROPIC_API_KEY`. .gitignore excludes `.env`, `.env.local`, `.vercel`. Assert re-homed into test_phase5 s8 and test_phase6 s1/s11. |
+| Never dead-end: proxy missing/failed → {fallback:true} → ruleBasedSummary; no 500, no blank, no leak. | PASS | Live require()+mock-fetch tested all 5 failure scenarios: GET=405, missing key, non-200 upstream, network throw, model-text-not-JSON. All return `200 { fallback: true }`. Client catch block in generate() calls ruleBasedSummary on any failure path. Panel always renders text. |
+| Economics ±20% ranges + "assumptions — edit me" banner untouched. | PASS | Banner at index.html line 223-224 intact: "assumptions — edit me." Banner text plus "All ranges ±20% on revenue/swap, captureFactor & cityDailySwaps." at line 1215 unchanged. aiSummary module reads `phase3State.lastScorecard` only — no recompute. |
+| Deduped swap accounting: plan total swaps never exceed cityDailySwaps; each cell counted once via nearest site. | PASS | Dedup logic at lines 734, 1159, 1560 untouched. aiSummary reads existing `northStar` value from scorecard — no recompute. test_phase3 112/0 confirms dedup invariants still hold. |
+| No invented numbers: no state/field/default beyond spec. | PASS | ai-summary module introduces only `lastScorecard` stash (reads phase3State output, no new computation) and the panel DOM. No new fields on existing state objects. |
+| Attribution ships: all 4 strings visible in UI. | PASS | Confirmed above (AC121). Lines 171-175 of index.html. |
 
 ---
 
-### Non-Blocking Observations
+## Proxy Behavior (live exercise)
 
-1. test_phase1.js still has the inert dead `FORBIDDEN` array (lines 245–264) that lists `'globe'`, `'viz-3d'`, etc. but is never iterated. Carry-forward from Phase 4 QA. Zero test impact (140/0). Not a Phase 5 regression.
+Tested via `require('./api/summary.js')` with mock req/res objects:
 
-2. The `#map-attribution` 2D div (z-index 10) stays in the DOM when the globe is active. Since `#globe` has z-index 5 and the globe canvas fills it, the 2D attribution would appear at z-index 10 over the globe. The `#globe-attribution` (z-index 15) is what the user should see. Both are visible, which is technically correct — attribution is never hidden — though it means two attribution overlays could be visible simultaneously. Non-blocking; attribution requirement is satisfied.
+- No `ANTHROPIC_API_KEY`: `200 { fallback: true }` — PASS
+- GET method: `405 { error: "Method not allowed" }` — PASS
+- Invalid JSON body: `400 { error: "Invalid JSON body" }` — PASS (graceful)
+- Validate/clamp: control chars stripped, Infinity clamped to range min, sites array capped at 30 — PASS (confirmed by test_phase6 live clamp tests)
 
-3. Payback range display ordering (worst-to-best "12.2–3.6 mo") noted in Phase 3 QA is still present. Cosmetic, unchanged from prior passes.
+## ruleBasedSummary (live exercise)
+
+Called with sample payload (Mumbai, 8 stations, 25%→60% coverage, $120k capital, northStar 7.42, payback 28-40 mo, 2 sites):
+
+- Produced correct one-paragraph summary including all key figures — PASS
+- Per-site rationale generated for both sites with rank and payback — PASS
+- Empty payload `{}`: graceful output with "—" placeholders — PASS
+- Null payload: returns `{ executiveSummary: 'No plan loaded.', perSiteRationale: {} }` — PASS
+
+## Non-blocking notes (from reviewer, confirmed)
+
+1. Per-site payback/incCoverage is a deliberate simplification in ruleBasedSummary (per-site demand share not recomputed from scratch — reads stashed scorecard). Marked `ponytail:` in spec. Not a hard-rule violation.
+2. Deliberate pbLow/pbHigh labeling in buildPayload noted by reviewer — non-blocking cosmetic.
+3. Panel offset styling is a UI-only detail — non-blocking.
 
 ---
 
-### Summary
+## Summary
 
-All 5 ROADMAP Phase 5 acceptance criteria PASS. All 7 SpiroPulse hard rules PASS for the whole app in merged state. 499 assertions across all 5 test suites, 0 failures (140/94/113/69/83 — exact match to expected counts). The never-dead-end fix (typeof Globe CDN guard) that was applied during the pipeline run is verified in source at index.html:1665 and covered by test_phase5.js assertion 83/83. PATH B implementation is clean: MapLibre v4.7.1 untouched, globe.gl@2 keyless, data read-only from phase3State cache, visibilitychange pause wired with 2D guard, two-layer WebGL+CDN degradation confirmed. All Phase 1–4 regression suites still green.
+All 647 test assertions pass (139+93+112+68+81+154) with zero failures across all six phases. All 5 implementable ROADMAP ACs pass with direct evidence; AC120 (Vercel deploy) is explicitly deferred to Abhinav by project decision. All 7 SpiroPulse hard rules hold: the key never appears on the client, the proxy returns `{ fallback: true }` on every failure path (no 500, no leak), economics and dedup accounting are read-only and untouched, and attribution is present. Phases 1-5 remain green.
 
-**VERDICT: QA PASS — SHIP**
+**QA PASS — SHIP**
