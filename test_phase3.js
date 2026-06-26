@@ -464,7 +464,9 @@ assert(SRC.includes('buildabilityOn') && SRC.includes('noGoZones'), 'buildabilit
 assert(SRC.includes('radiusM: 500'), '500m exclusion radius in no-go zone');
 
 // ponytail comments for Phase 3
-assert(SRC.includes('no OSM snapping in v1'), 'ponytail: no OSM snapping comment present');
+// v2 DELIBERATE UPDATE: "no OSM snapping in v1" ponytail was removed in v2 because snapping
+// IS now built (F-B4). The v2 ponytail comment describes the snap restriction instead.
+assert(SRC.includes('snap targets restricted'), 'ponytail: v2 snap restriction comment present (replaces v1 "no OSM snapping in v1")');
 assert(SRC.includes('plan total swaps capped'), 'ponytail: plan total swaps cap comment present');
 
 // Attribution still present
