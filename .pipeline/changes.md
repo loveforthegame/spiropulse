@@ -1,39 +1,49 @@
-# Changes — Phase 5: globe-toggle (PATH B)
+# Phase 6 changes — ai-summary-and-deploy
 
 ## Files changed
 
-### index.html
-- Added `globe.gl@2` UMD CDN `<script>` in `<head>` next to MapLibre/Turf tags.
-- Added `#globe` overlay div, `#globe-attribution`, `#globe-weather` attribution divs.
-- Added CSS: `#globe` (default `display:none`, `pointer-events:none`), `#globe.active`, `#globe-attribution`, `#globe-weather`, `#view-toggle`.
-- Added `#view-toggle` button in `#toolbar` (default text "View: 2D").
-- Added `viewMode: '2d'` and `lastCentroid: [36.817,-1.286]` to `phase3State`.
-- Added `viz3d` IIFE module with `isAvailable()`, `show()`, `hide()`, `pause()`, `resume()`, `isActive()`.
-- Added `_lastCentroid` closure var in `uiControls`; set in `applyResult`.
-- Set `phase3State.lastCentroid = centroid` in `applyResult` so `runPhase3` can access it.
-- Added `#view-toggle` click handler in `uiControls` (after layer toggle handler).
-- Added globe re-sync at end of `runPhase3` (when `viewMode === '3d'`).
-- Added globe picks re-sync in scenario toggle handler (when `viewMode === '3d'`).
-- Added ONE `visibilitychange` listener (guards no-op in 2D).
+### NEW: api/summary.js
+Vercel serverless function (Node, `module.exports`). POST-only (405 otherwise). Validates and clamps the structured plan payload at the trust boundary (city string, coverage floats, stations int, capitalDeployed, northStar, paybackLow/High, sites array capped at 30). If `process.env.ANTHROPIC_API_KEY` is absent returns `200 {fallback:true}`. On key present: calls `https://api.anthropic.com/v1/messages` with `claude-haiku-4-5`, 1024 tokens, one user message. On any failure (network throw, non-200, JSON parse fail, missing executiveSummary/perSiteRationale) returns `200 {fallback:true}` — never 500, never leaks key or upstream error body.
 
-### test_phase5.js (new)
-- 49 assertions covering: viz3d module, CDN tag, view toggle, visibilitychange, WebGL guard, attribution, Phase 6 scope guards, ponytail comments, monotonic demand→height mapping, MapLibre v4.7.1 untouched, no-fetch in toggle path.
+### MODIFIED: index.html
+- Added `#summary-btn` button to toolbar (disabled until plan loads, mirrors `#view-toggle`).
+- Added CSS for `#ai-summary-panel`, `#summary-btn`, and panel internals.
+- Added `<div id="ai-summary-panel">` below `phase3-panel`.
+- Added `phase3State.lastScorecard` stash at end of `updateScorecardPanel` (non-empty path, just before `el.innerHTML`). Enables summary button when picks > 0.
+- Added `const aiSummary` IIFE (after `viz3d`, before `uiControls`) with: `buildPayload()`, `ruleBasedSummary(payload)`, `generate()`, `renderPanel()`.
+- Wired `#summary-btn` click in `uiControls` to call `aiSummary.generate()`.
 
-### test_phase2.js (surgical)
-- Removed `'globe'` and `'viz-3d'` from `PHASE5_FORBIDDEN` (now legitimate).
+### NEW: .gitignore
+Contains `.env`, `.env.local`, `.vercel`.
 
-### test_phase3.js (surgical)
-- Removed `'viz-3d'` from `PHASE5_FORBIDDEN` (now legitimate).
+### NEW: test_phase6.js
+51 assertions: ai-summary module markers, /api/summary fetch in client, key-never-on-client (three strings absent from index.html), api/summary.js required tokens, validate/clamp logic, fallback paths, ruleBasedSummary pure+deterministic+never-throws (the ONE runnable check per CLAUDE.md), clampNum out-of-range, attribution strings, .gitignore entries.
 
-### test_phase4.js (surgical)
-- Deleted the `assert(!SRC.includes('viz-3d'), 'viz-3d absent (Phase 5+)')` line.
+### MODIFIED: test_phase1.js
+Removed `'api/summary'` from `PHASE5_INDICATORS` (live-iterated array — spec called it "dead" but it was live; Phase 6 legitimately adds `/api/summary` fetch to index.html).
 
-## Riskiest / least-obvious parts for the tester
+### MODIFIED: test_phase2.js
+Removed `'api/summary'` from `PHASE5_FORBIDDEN` (Phase 6 legitimate).
 
-1. **Globe `_ensureGlobe()` lazy init**: The `Globe()` constructor is deferred to first `show()` call. In a real browser, `globe.gl` loads and assigns the `Globe` global via CDN. In the test environment (node), `Globe` is undefined — but `test_phase5.js` only does source-text asserts, never calls `viz3d.show()`, so no throw. The tester should verify in browser that `Globe` is actually available before the toggle is clicked.
+### MODIFIED: test_phase3.js
+Removed `'api/summary'` from `PHASE5_FORBIDDEN` (Phase 6 legitimate).
 
-2. **`viz3d.show()` called from `runPhase3` when `viewMode === '3d'`**: This is the city-change re-sync. It calls `viz3d.show(cells, sites, viewPicks, phase3State.lastCentroid)` which creates a new `pointsData` update on the existing globe instance. Risk: if globe was never initialized (no prior show), `_globe` is null and `_ensureGlobe()` creates it. But `globeEl` may be hidden — `_ensureGlobe` doesn't check visibility. Functionally correct since `runPhase3` only fires when `viewMode === '3d'`, which means `show()` was already called once.
+### MODIFIED: test_phase4.js
+Removed `'api/summary'` absent-check (Phase 6 legitimately adds `/api/summary` fetch to index.html). Kept `ANTHROPIC_API_KEY` absent-check (client still must not have it).
 
-3. **`pointer-events: none` default on `#globe`**: When 3D is active, `#globe.active` sets `pointer-events: auto`. Verify that clicking the 2D map while 2D is active is not blocked by a lingering `active` class (the class is removed in `viz3d.hide()`).
+### MODIFIED: test_phase5.js
+- Section 8: re-scoped Phase 6 scope guards — removed `api/summary` and `ai-summary` absent checks (both now legitimate in index.html), kept `ANTHROPIC_API_KEY` absent check, added `x-api-key` and `api.anthropic.com` absent checks (key-never-on-client now enforced via 3 strings).
+- Section 13 (no-refetch): updated viz3d block extraction to end at `const aiSummary` instead of `const uiControls` (aiSummary IIFE with `fetch('/api/summary')` was erroneously included in the viz3d block).
+- Section 18: updated test_phase2/3/4 scope-guard verification to match new state (api/summary removed from phase2/3/4 forbidden lists; phase4 api/summary assert removal noted).
 
-4. **Attribution overlay z-index**: `#globe-attribution` and `#globe-weather` sit at `z-index: 15` above `#globe` (`z-index: 5`). Verify they appear over the globe canvas and that `#map-attribution` (z-index 10) is invisible when covered by the globe — the globe-specific overlays carry the same text.
+## Riskiest / least obvious parts for the tester
+
+1. **Key-never-on-client enforcement**: The client `fetch('/api/summary', ...)` has no `x-api-key` header — the key lives only in `api/summary.js` as `process.env.ANTHROPIC_API_KEY`. Verify index.html has zero occurrences of `ANTHROPIC_API_KEY`, `x-api-key`, `api.anthropic.com`.
+
+2. **Keyless fallback path**: With no `ANTHROPIC_API_KEY` env var (local dev without `vercel dev`, or bare `file://`), the `fetch('/api/summary')` will either fail (no server) or hit a server that returns `{fallback:true}`. Both paths should render `ruleBasedSummary` output labeled "rule-based (no AI key)". The app must never blank.
+
+3. **scorecard snapshot timing**: `phase3State.lastScorecard` is stashed inside `updateScorecardPanel` only when `picks.length > 0`. If the budget is too small for one site, lastScorecard is never set (or stays from previous run). The summary button stays disabled until a valid plan exists.
+
+4. **ruleBasedSummary with missing fields**: The function must not throw when `payload` is null/undefined/empty or has NaN/null/missing numeric fields. The test exercises these paths directly (the ONE runnable check).
+
+5. **api/summary.js clamp + trust boundary**: The `validatePayload` function strips all fields not in the whitelist. A malicious client sending extra fields or extreme numbers gets them silently dropped/clamped. The `stripCtrl` function removes control characters (codepoints 0-31 and 127) from strings.

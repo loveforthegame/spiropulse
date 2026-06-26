@@ -434,8 +434,8 @@ console.log('\n-- Phase 4 UI: required element IDs present --');
 console.log('\n-- Phase 5/6 artifacts absent --');
 
 {
-  assert(!SRC.includes('ANTHROPIC_API_KEY'), 'ANTHROPIC_API_KEY absent (HR-2)');
-  assert(!SRC.includes('api/summary'),       'api/summary absent (HR-2)');
+  assert(!SRC.includes('ANTHROPIC_API_KEY'), 'ANTHROPIC_API_KEY absent from index.html (HR key-never-on-client)');
+  // api/summary removed: Phase 6 legitimately adds /api/summary fetch to index.html (server-side fn).
   assert(!SRC.includes('revenueRange'),      'revenueRange absent (not Phase 4)');
   assert(!SRC.includes('swapRange'),         'swapRange absent (not Phase 4)');
 }

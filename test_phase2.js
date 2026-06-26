@@ -377,7 +377,7 @@ assert(!SRC.includes('sk-ant-'), 'no Anthropic token in source');
 // Phase 5/6 scope not present (Phase 4 artifacts are now legitimate — 'scorecard' removed from guard)
 // Removed from guard: 'optimizer', 'captureFactor', 'cityDailySwaps', 'budget' — Phase 3 legitimate.
 // 'scorecard' removed now (Phase 4 legitimate).
-const PHASE5_FORBIDDEN = ['revenueRange', 'swapRange', 'api/summary'];
+const PHASE5_FORBIDDEN = ['revenueRange', 'swapRange'];
 for (const f of PHASE5_FORBIDDEN) {
   assert(!SRC.includes(f), `Phase 5/6 artifact "${f}" absent`);
 }

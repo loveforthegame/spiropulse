@@ -1,99 +1,81 @@
-# Spec — Phase 5: globe-toggle
+# Spec — Phase 6: ai-summary-and-deploy (FINAL phase)
 
-RESOLVED (Abhinav, 2026-06-25): **PATH B — globe.gl overlay.** Keep MapLibre v4.7.1 UNTOUCHED for the 2D map (the dependable default ships exactly as Phase 1-4 merged it; zero regression risk). Add globe.gl (UMD bundle, bundles three.js) as a NEW CDN `<script>` for a SEPARATE cinematic globe overlay rendered into a dedicated `<div id="globe">` over `#map`. dump line 38 sanctions this lib. globe.gl is KEYLESS — no `?key=`, no token, no account. Load it from unpkg next to the MapLibre/Turf tags (pin an explicit version, e.g. `https://unpkg.com/globe.gl@2/dist/globe.gl.min.js`; UMD global is `Globe`).
+> Written inline by the orchestrator (the planner subagent could not run — org monthly spend limit). Source of truth: ROADMAP.md Phase 6 (lines 110-122) + dump.md P5 (F-I1/F-I2/F-I3, Guardrail P5, line 119-125), APIs line 164, attribution line 151. Authoritative Anthropic API details from the `claude-api` skill.
 
-Path B is now the ONLY path. Throughout this spec: **follow every "PATH B note" / "PATH B only" instruction; IGNORE every "PATH A" note** (do not bump MapLibre, do not use `map.setProjection`/`fill-extrusion`). The globe reads `phase3State` cached data only — no fetch, no refetch, no mutation of `lastResult`/`lastCells`/`lastSites`. Coder may start.
+RESOLVED (Abhinav): DEPLOY = build + verify locally, Abhinav deploys. Pipeline builds api/summary.js + ai-summary module, verifies keyless fallback + validate/clamp locally (zero keys), then hands Abhinav exact Vercel deploy steps. The deploy AC is DEFERRED-TO-ABHINAV, not failed. No Vercel work in this session.
 
----
-
-## Source of truth
-- ROADMAP.md Phase 5 (lines 95-106) — Goal/Scope/Acceptance transcribed below verbatim.
-- dump.md P4 (lines 113-117, F-H2), architecture table (lines 34-38), APIs (line 159 "globe via projection setting"), honesty caveat line 149 ("2D is the dependable default; 3D is a toggle").
-- This is a PRESENTATION layer over Phase 1-4 outputs already shipped in index.html. NO new model logic, NO new data fetch, NO refetch.
-
-## Goal (ROADMAP line 97)
-The user toggles to a 3D globe presentation view of the same plan data without refetching, and the app degrades gracefully where WebGL is unavailable.
-
-## Scope (ROADMAP line 98)
-`index.html` only — module `viz-3d` (extruded demand columns, optional station arcs, city fly-in) + a 2D↔3D view toggle in `ui-controls`. No other files except the test file and surgical scope-guard edits below.
-
-## Acceptance criteria (ROADMAP lines 100-105 — verbatim)
-- [ ] 3D globe shows the same data as 2D: extruded demand columns, optional station arcs, fly-in to city.
-- [ ] Toggle switches 2D↔3D without refetching data.
-- [ ] 2D remains the default on load.
-- [ ] Globe animation pauses when the tab is hidden.
-- [ ] When WebGL/3D is unavailable, app degrades to 2D only with no crash.
+RESOLVED (orchestrator): model `claude-haiku-4-5` (fast/cheap, Abhinav's call); raw `fetch` in `api/summary.js` (no SDK dep, matches no-build-step convention); local dev = the app calls `/api/summary` which only resolves when served by `vercel dev` / deployed — when opened as a bare `file://` or static server with no function, the fetch fails and the deterministic fallback fires (this IS the keyless-core path, not a bug).
 
 ---
 
-## Hard rules that apply (reviewer checks each pass/fail)
-- **Keyless core.** Any new CDN lib (MapLibre v5 OR globe.gl/three) must need no key. No `?key=`, no token, no account.
-- **Key never on client / no Phase 6 work.** Phase 5 must NOT introduce `api/summary.js`, `/api/summary`, `ANTHROPIC_API_KEY`, `ai-summary`, `revenueRange`, or `swapRange`. Those are Phase 6.
-- **Never dead-end.** WebGL/3D unavailable → fall back to 2D only, no crash, no blank. Detect WebGL support before attempting 3D; if absent, disable/hide the 3D toggle (or show it disabled with a tooltip) and keep 2D fully working.
-- **Economics as ±20% ranges — untouched.** Do not alter the economics module, the ±20% band, or the "assumptions — edit me" banner. The globe is read-only over plan outputs.
-- **Deduped swap accounting — untouched.** Do not recompute or re-derive any swap/coverage/North Star number for the globe. Read existing values from `phase3State.lastResult` / `phase3State.lastCells` only.
-- **Attribution ships.** The existing static `#map-attribution` (line 139), `#weather-credit` (line 138) must remain visible. If PATH B adds a separate globe canvas that covers the 2D attribution, the same attribution strings must be visible while the globe view is active (re-show in the globe overlay or keep the static divs on top with z-index).
-- **No invented numbers.** No new state/field/default beyond what's needed for view-switching and column heights derived from existing `cell.demand`. Column height is a visual scale of normalized demand (0-1), not a fabricated metric — label it as the demand surface, not a new number.
-- **ponytail comments.** Mark the WebGL-fallback shortcut and any naive column/arc rendering ceiling with `ponytail:` naming the ceiling + upgrade path.
+## Goal (ROADMAP line 112)
+The user can get an LLM executive summary and per-site rationale for the current plan, with a deterministic rule-based fallback when no key exists, and the app is live at a public Vercel URL with attribution shipped.
 
----
+## Acceptance criteria (ROADMAP lines 116-121 — verbatim)
+- [ ] Executive summary: one-paragraph NL summary of the current plan.
+- [ ] Per-site rationale "why" text generated.
+- [ ] With no AI key, rule-based deterministic text is shown and the app remains fully functional end-to-end.
+- [ ] `ANTHROPIC_API_KEY` lives only as a server-side Vercel env var; browser calls `/api/summary` with no key; payload is structured plan data only, validated/clamped by the proxy.
+- [ ] App deployed at a public Vercel URL.  ← DEFERRED-TO-ABHINAV (see OPEN QUESTION)
+- [ ] Attribution block shipped in UI: Map © OpenFreeMap, © OpenMapTiles; Data © OpenStreetMap contributors; Weather by Open-Meteo.
 
-## Existing structures to reuse (do NOT duplicate or refetch)
-- `phase3State.lastCells` (index.html ~line 1105) — array of cells, each `{ row, col, centerLng, centerLat, polygon, demand (0-1 normalized), gap, covered, ... }`. Source for extruded demand columns.
-- `phase3State.lastSites` (~line 1106) — existing stations `{ lng, lat, batteries }`. Source for station markers/arcs.
-- `phase3State.lastResult.scenario.optimized.picks` / `.obvious.picks` — recommended sites `{ lng, lat, cellRef }`. Honor `phase3State.scenarioView` so the globe shows the same scenario as 2D.
-- City centroid: presets `presets.cities[key].centroid` (~lines 221-226), `[lng,lat]`; the current centroid is what `map.flyTo({center})` is called with in `applyResult` (line 1635). Use it for the fly-in target.
-- `map` global (line 986) and existing render functions `renderDemandLayer` (1184), `renderStationsLayer` (1233), `renderRecommendedLayer` (1263) — the patterns to mirror for any new layer wiring.
+## Hard rules (reviewer checks each pass/fail)
+- **Keyless core.** App runs end-to-end with ZERO keys. The AI summary is strictly additive; with no key/proxy the deterministic rule-based text shows and everything else works exactly as Phase 5.
+- **KEY NEVER ON CLIENT.** `ANTHROPIC_API_KEY` appears ONLY in `api/summary.js` as `process.env.ANTHROPIC_API_KEY`. NEVER in index.html, any client code, or git. No `.env` committed (add `.gitignore`). The browser never sees the key and never calls Anthropic directly.
+- **Never dead-end.** Every AI output has a deterministic fallback. A slow / failed / non-200 / missing-key proxy call → client catches and renders rule-based text. Never blanks, never throws to the user.
+- **Economics untouched.** Do not alter the economics module, the ±20% band, or the "assumptions — edit me" banner. The summary REPORTS existing numbers (reads `phase3State`), never recomputes or fabricates.
+- **Deduped swap accounting untouched.** No swap/coverage/North Star number recomputed. Read existing values only.
+- **No invented numbers.** No new state/field/default beyond what's needed for the summary feature.
+- **Attribution ships.** The 4 strings already render statically (Phase 4/5: `#map-attribution`, `#weather-credit`, `#globe-attribution`, `#globe-weather`). Confirm they satisfy the AC; if so, the "attribution block" AC is met by what already ships — do NOT duplicate.
 
-## Files to modify
-1. **index.html** (the whole app) — add:
-   - **viz-3d module** (an IIFE in the same style as `coverageModel`/`optimizer`/`provenance` — `const viz3d = (() => { ... })();`). Responsibilities:
-     - `isAvailable()` — detect WebGL. Implementation: try to get a `webgl`/`experimental-webgl` context from a throwaway `<canvas>`; return boolean. `ponytail:` cheap one-shot WebGL probe; ceiling = doesn't detect context-lost mid-session; upgrade = listen for `webglcontextlost`.
-     - `show(cells, sites, picks, centroid)` — render/activate the 3D view from the passed-in cached data (no fetch). Extruded demand columns from `cells` (height ∝ `cell.demand`), station markers, optional arcs between city centroid and recommended picks, then fly-in to `centroid`.
-     - `hide()` — deactivate 3D, return to 2D.
-     - `pause()` / `resume()` — stop/start any animation loop (used by the visibility handler).
-     - PATH A note: "extruded demand columns" maps to a MapLibre `fill-extrusion` layer with `fill-extrusion-height` driven by `['get','demand']`; `show` = `map.setProjection({type:'globe'})` + add/show the extrusion layer + `map.easeTo`. `hide` = `map.setProjection({type:'mercator'})` + hide extrusion. Animation pause may be a no-op for MapLibre's own globe (note it explicitly if so) — but any custom rotate/arc animation you add MUST pause.
-     - PATH B note: globe.gl instance rendered into a dedicated `<div id="globe">` overlaid on `#map`; `hexBinPointsData`/`pointsData` for demand columns, `arcsData` for station arcs. `show` toggles the overlay visible + `globe.pointOfView({lat,lng}, ms)` fly-in; `hide` hides overlay. `pause`/`resume` toggle `globe.controls().autoRotate` and/or `globe.pauseAnimation()`/`resumeAnimation()`.
-   - **View toggle in ui-controls** — a button in `#toolbar` (mirror `#layer-toggle` at line 130; reads "View: 2D" default, toggles to "View: 3D"). On click: if `viz3d.isAvailable()` is false, do nothing / keep disabled. Otherwise switch `viewMode` state and call `viz3d.show(...)` / `viz3d.hide()` with the current cached `phase3State.lastCells/lastSites` and the scenario's picks + current centroid. Wire it inside the `uiControls` IIFE (~line 1610) alongside the other toolbar handlers.
-   - **viewMode state** — a single flag (e.g. `phase3State.viewMode = '2d'` default, or a small module-local var in viz3d). Default MUST be `'2d'` so 2D is the load default (AC line 103). Do NOT auto-switch to 3D on load.
-   - **WebGL-unavailable degradation** — on init, if `!viz3d.isAvailable()`, hide or disable the toggle button (e.g. `disabled` attribute + title "3D unavailable on this device"). App must run exactly as Phase 4 with no console error.
-   - **Tab-hidden pause** — add ONE `document.addEventListener('visibilitychange', ...)` that calls `viz3d.pause()` when `document.hidden` and the 3D view is active, `viz3d.resume()` when visible again. Only one such listener; guard it so it's a no-op in 2D mode.
-   - **Keep currentCentroid accessible** — the toggle needs the current city centroid for fly-in. `uiControls` already has `_lastResult`/`_lastBbox` closure vars (lines 1621-1622); add a `_lastCentroid` closure var set in `applyResult` (line 1624) and in the initial load. Surgical: one new var, two assignments.
+## Files
 
-2. **test_phase5.js** (NEW) — follow the structure of test_phase4.js. Assert at minimum:
-   - SRC contains `viz-3d` (or `viz3d`) module marker, the view toggle element, and a `visibilitychange` listener.
-   - WebGL-availability guard exists (string match on the canvas/getContext probe and the disable/hide path).
-   - HR scope guards: SRC does NOT contain `ANTHROPIC_API_KEY`, `api/summary`, `ai-summary`, `revenueRange`, `swapRange`.
-   - Attribution strings still present (`Map © OpenFreeMap`, `Data © OpenStreetMap contributors`, `Weather by Open-Meteo`).
-   - A pure-logic check if any extractable: e.g. the demand→column-height mapping is monotonic (higher demand → taller column) so it can't silently invert. One runnable assert per CLAUDE.md "non-trivial logic leaves ONE runnable check."
-   - `node test_phase5.js` exits 0.
+### 1. `api/summary.js` (NEW — Vercel serverless function, Node)
+A default-export handler `(req, res)`. Responsibilities:
+- Accept POST only (else 405). Parse JSON body = the structured plan payload.
+- **Validate + clamp** the payload (trust boundary — this is the one place real input validation is required, per CLAUDE.md). Accept ONLY these fields, coerce to numbers, clamp to sane ranges; ignore everything else:
+  - `city` (string, ≤ 60 chars, stripped of control chars)
+  - `coverageNow`, `coverageAfter` (0..1)
+  - `stations` (int 0..500)
+  - `capitalDeployed` (number 0..1e9)
+  - `northStar` (number 0..1e9)  — availability per $1k
+  - `paybackLow`, `paybackHigh` (number 0..600 months)
+  - `sites`: array (cap length 30) of `{ rank int, label string ≤80, payback number, incCoverage number }`
+  Build a compact, structured prompt from the CLAMPED values only. Never forward arbitrary client text into the model prompt beyond clamped labels.
+- If `process.env.ANTHROPIC_API_KEY` is missing → respond `200 { fallback: true }` (client renders rule-based text). Do NOT error.
+- Else `fetch('https://api.anthropic.com/v1/messages', { method:'POST', headers:{ 'x-api-key': process.env.ANTHROPIC_API_KEY, 'anthropic-version':'2023-06-01', 'content-type':'application/json' }, body: JSON.stringify({ model:'claude-haiku-4-5', max_tokens:1024, messages:[{role:'user', content: PROMPT }] }) })`.
+  - Prompt instructs: return STRICT JSON `{"executiveSummary": "<one paragraph>", "perSiteRationale": {"<rank>": "<one sentence why>"}}` and nothing else.
+  - On non-200 / fetch throw / JSON parse fail → respond `200 { fallback: true }` (never 500 to the client; never leak the key or upstream error body).
+  - On success → parse the model's text as JSON; if parse fails → `{ fallback: true }`; else respond `200 { executiveSummary, perSiteRationale }`.
+- `ponytail:` haiku one-shot, no retry/streaming; ceiling = a single 1024-token call; upgrade = stream + retry on 429.
 
-## Surgical scope-guard edits (these tests currently BLOCK Phase 5 — update, don't gut)
-The forward-scope guards in earlier phases assert `viz-3d`/`globe` are ABSENT. Adding the module legitimately introduces them. Remove ONLY the now-legitimate tokens, exactly as prior phases did (journal shows this pattern at each phase):
-- **test_phase2.js line 380** — `PHASE5_FORBIDDEN = ['revenueRange', 'swapRange', 'globe', 'viz-3d', 'api/summary'];` → remove `'globe'` and `'viz-3d'` (keep `revenueRange`, `swapRange`, `api/summary` — those are Phase 6).
-- **test_phase3.js line 429** — `PHASE5_FORBIDDEN = ['viz-3d', 'api/summary'];` → remove `'viz-3d'` (keep `api/summary`).
-- **test_phase4.js line 439** — `assert(!SRC.includes('viz-3d'), 'viz-3d absent (Phase 5+)');` → delete this line (keep the `ANTHROPIC_API_KEY`, `api/summary`, `revenueRange`, `swapRange` asserts at lines 437-441).
-- **test_phase1.js** — the active guard is `PHASE5_INDICATORS` (lines 268-272) which lists ONLY `api/summary`, `revenueRange`, `swapRange` — it does NOT block `globe`/`viz-3d`, so Phase 1 needs no scope edit for this.
+### 2. `index.html` — add `ai-summary` module (IIFE, same style as `provenance`/`viz3d`)
+- A "Generate summary" button in the existing toolbar (mirror `#layer-toggle` / `#view-toggle`). Disabled until a plan exists (`phase3State.lastResult`).
+- `buildPayload()` — read ONLY from `phase3State` (city centroid/name, `lastResult.scenario[scenarioView]`, scorecard numbers, `economics.northStar`, blended payback range, picks → `{rank,label,payback,incCoverage}`). No recompute.
+- `generate()` — POST payload to `/api/summary`. On success with `executiveSummary` → render it + per-site rationale into a panel. On `{fallback:true}` OR fetch throw OR non-200 → call `ruleBasedSummary(payload)` and render that, labeled "rule-based (no AI key)". NO refetch of map data.
+- `ruleBasedSummary(payload)` — PURE deterministic function over the payload: templated one-paragraph string (e.g. "Plan adds N stations for $X, lifting coverage A%→B%, ~northStar swaps/day per $1k, blended payback P-Q months.") + per-site one-liners from each site's label/payback/incCoverage. This is the keyless path and the ONE runnable-check target.
+- A panel to show the summary text + a small "why" line per ranked site card (or in the panel). Reuse existing card/panel styling.
 
-## Carry-forward (fix only because you are touching test_phase1.js's region anyway — your call, low priority)
-test_phase1.js lines 245-264: the `FORBIDDEN` array (lists `'globe'`, `'viz-3d'`, `'scorecard'`, etc.) is declared but NEVER iterated — only `PHASE5_INDICATORS` is asserted. It is dead code with zero test impact (confirmed by Phase 4 reviewer + QA). Per CLAUDE.md "if you notice unrelated dead code, mention it — don't delete it": since you are NOT required to edit test_phase1.js for Phase 5 (its active guard doesn't block globe), prefer LEAVING IT and noting it. If you do touch the file, you may wire it to an assert or delete it — but do not expand scope to do so.
+### 3. `.gitignore` (NEW or append) — `.env`, `.env.local`, `.vercel`
 
-## Edge cases the implementation must handle
-- WebGL absent → toggle disabled/hidden, 2D works, no throw. (AC line 105)
-- Tab hidden during 3D → animation pauses; returning resumes. (AC line 104)
-- Toggling 2D→3D→2D repeatedly must not refetch (no `dataLayer.load` / `debouncedLoad` calls in the toggle path) and must not mutate `phase3State.lastResult`/`lastCells`/`lastSites`. (AC line 102)
-- Toggle while no data loaded yet (before first `runPhase2`/`runPhase3`) → no crash; either disable toggle until data exists or no-op.
-- Scenario toggle (Optimized/Obvious) state must be honored by the globe — show the same picks the 2D view currently shows (`phase3State.scenarioView`).
-- City change while in 3D → globe should reflect the new city's cached data and re-fly-in (driven by the existing `applyResult`/`runPhase2`→`runPhase3` flow; ensure the 3D view re-reads `phase3State.lastCells` after a reload).
-- PATH B only: globe overlay must not block clicks needed by the 2D map when 2D is active (toggle `pointer-events`/`display:none`).
+### 4. `test_phase6.js` (NEW) — node, no framework. Assert at minimum:
+- `index.html` SRC contains the `ai-summary` module marker, the generate button, and a `/api/summary` fetch.
+- `api/summary.js` exists; SRC contains `process.env.ANTHROPIC_API_KEY`, the Anthropic endpoint, `claude-haiku-4-5`, the validate/clamp logic, and the `fallback: true` no-key + error paths.
+- KEY-NEVER-ON-CLIENT: `index.html` does NOT contain `ANTHROPIC_API_KEY`, `x-api-key`, or `api.anthropic.com`. (The client only ever hits `/api/summary`.)
+- Deterministic fallback is pure + monotonic-ish: extract `ruleBasedSummary` and assert it returns non-empty text for a sample payload and never throws on missing fields (the ONE runnable check for non-trivial logic).
+- Clamp logic (extract from api/summary.js if feasible, else string-assert presence): out-of-range inputs (negative, Infinity, huge) are clamped; non-numeric coerced; `sites` length capped at 30.
+- Attribution: all 4 strings still present in index.html.
+- `node test_phase6.js` exits 0.
 
-## Patterns to follow (name the file)
-- Module IIFE shape: copy `coverageModel`/`optimizer`/`provenance` IIFE style in index.html.
-- Map layer add/update guard pattern: copy `renderDemandLayer` (line 1184) — `if (map.getSource(x)) setData else addSource/addLayer`.
-- Toolbar button + handler: copy `#layer-toggle` (HTML line 130, handler line 1642).
-- Cached-data re-run with no refetch: copy how `runPhase3` (line 1091) and the lever handlers (line 1755) operate purely on `_lastResult`/`phase3State` without calling the network.
+## Surgical scope-guard edits (these currently BLOCK Phase 6 — remove ONLY now-legitimate tokens; grep exact line first)
+- `test_phase2.js` PHASE5_FORBIDDEN — remove `'api/summary'` (and `revenueRange`/`swapRange` ONLY IF Phase 6 introduces them; it does NOT — leave those).
+- `test_phase3.js` PHASE5_FORBIDDEN — remove `'api/summary'`.
+- `test_phase4.js` — remove the `ANTHROPIC_API_KEY` + `api/summary` ABSENT asserts (Phase 6 legitimately introduces both server-side); KEEP any `revenueRange`/`swapRange` asserts (not introduced by Phase 6).
+- `test_phase5.js` — remove the scope-guard asserts that `ANTHROPIC_API_KEY` / `api/summary` / `ai-summary` are ABSENT (all three are now legitimate). Note: these must only forbid them in the CLIENT (index.html) for the key itself — but `ANTHROPIC_API_KEY` is now legitimately in `api/summary.js`. Re-scope, don't blanket-delete: keep a client-only assert that index.html has NO `ANTHROPIC_API_KEY` / `x-api-key` / `api.anthropic.com`.
+- `test_phase1.js` — leave untouched (dead FORBIDDEN array, zero impact).
+- IMPORTANT: after edits, the hard rule "key never on client" must STILL be enforced by a test — re-home it as an index.html-only assertion in test_phase5 and/or test_phase6.
 
 ## Conventions (CLAUDE.md)
-- Single index.html, CDN libs, no build step. Add the new CDN `<script>`/`<link>` in `<head>` next to the existing MapLibre/Turf tags (lines 7-9).
-- Models are pure functions over cached data; view changes re-run on cached data, no refetch.
-- Smallest diff that satisfies the 5 acceptance criteria. No speculative globe features (no terrain, no time-of-day lighting, no extra layers) beyond demand columns + optional station arcs + fly-in.
+- Smallest diff that satisfies the ACs. No speculative features (no streaming, no retry, no caching, no multi-model). One `api/summary.js`, one new module, CDN/no-build for the client.
+- Mark simplifications with `ponytail:` naming ceiling + upgrade path.
+- `api/summary.js` validate/clamp at the trust boundary is NOT lazy-skippable (input validation at trust boundaries + security).

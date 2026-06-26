@@ -126,6 +126,19 @@
     }
     #view-toggle { font-size: 12px; padding: 3px 7px; border: 1px solid #ccc; border-radius: 4px; background: #fff; cursor: pointer; }
     #view-toggle:disabled { opacity: 0.45; cursor: not-allowed; }
+    /* Phase 6: ai-summary */
+    #summary-btn { font-size: 12px; padding: 3px 7px; border: 1px solid #ccc; border-radius: 4px; background: #fff; cursor: pointer; }
+    #summary-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    #ai-summary-panel {
+      position: absolute; top: 10px; right: 220px; z-index: 10;
+      background: rgba(255,255,255,0.96); border: 1px solid #ccc; border-radius: 6px;
+      padding: 10px 14px; font-size: 12px; color: #333; min-width: 260px; max-width: 320px; line-height: 1.6;
+      max-height: calc(100vh - 120px); overflow-y: auto; display: none;
+    }
+    #ai-summary-panel h4 { font-size: 12px; font-weight: 700; color: #111; margin-bottom: 6px; }
+    #ai-summary-panel .summary-body { margin-bottom: 8px; font-size: 11px; line-height: 1.5; }
+    #ai-summary-panel .summary-site { font-size: 11px; color: #555; padding: 3px 0; border-top: 1px solid #e5e7eb; }
+    #ai-summary-panel .summary-label { color: #888; font-size: 10px; margin-bottom: 4px; font-style: italic; }
   </style>
 </head>
 <body>
@@ -147,6 +160,7 @@
   <span style="color:#ccc">|</span>
   <button id="layer-toggle" title="Toggle between demand heatmap and gap layer">Show: Demand</button>
   <button id="view-toggle" title="Toggle 2D/3D globe view">View: 2D</button>
+  <button id="summary-btn" title="Generate AI summary of the current plan" disabled>AI Summary</button>
   <label for="csv-upload" style="font-size:13px;color:#555;">Stations CSV:</label>
   <input id="csv-upload" type="file" accept=".csv,text/csv" />
   <span id="csv-msg"></span>
@@ -232,6 +246,11 @@
     <h4>Dropped Pin</h4>
     <div id="manual-drop-content"></div>
   </div>
+</div>
+
+<div id="ai-summary-panel">
+  <h4>Plan Summary</h4>
+  <div id="ai-summary-content"><span style="color:#888;font-size:11px">Click "AI Summary" to generate a plan summary.</span></div>
 </div>
 
 <script>
@@ -1496,6 +1515,18 @@ function updateScorecardPanel(cells, sites, picks, totalCost, nsVal, l, sc) {
     return;
   }
 
+  // Phase 6: stash scorecard snapshot for ai-summary buildPayload (read-only, no recompute)
+  const city = document.getElementById('city-select')
+    ? (document.getElementById('city-select').options[document.getElementById('city-select').selectedIndex] || {}).text || ''
+    : '';
+  phase3State.lastScorecard = {
+    city, nowPct, afterPct, totalCost, stations: picks.length,
+    pbLow, pbHigh, nsLow, nsHigh,
+  };
+  // Enable summary button now that a valid plan exists
+  const _summaryBtn = document.getElementById('summary-btn');
+  if (_summaryBtn) _summaryBtn.disabled = false;
+
   el.innerHTML = `
     <div class="econ-row"><span class="econ-label">Coverage:</span><span class="econ-val">${nowPct.toFixed(1)}% → ${afterPct.toFixed(1)}%</span></div>
     <div class="econ-row"><span class="econ-label">Capital deployed:</span><span class="econ-val">${formatDollar(totalCost)}</span></div>
@@ -1756,6 +1787,145 @@ const viz3d = (() => {
 })();
 
 
+// ─── ai-summary ─────────────────────────────────────────────────────────────
+// Phase 6: posts structured plan payload to /api/summary; renders AI or rule-based summary.
+// KEY NEVER ON CLIENT: all Anthropic API calls happen server-side in api/summary.js.
+// Client only ever fetches /api/summary with structured plan data (no key, no Anthropic URL).
+// ponytail: single POST, no retry, no streaming, no caching. Ceiling = one haiku call per click.
+// Upgrade: add loading spinner + debounce to prevent rapid re-clicks.
+const aiSummary = (() => {
+  // buildPayload: reads ONLY from phase3State (no recompute, no refetch).
+  // scenarioView-aware: reads the currently-displayed scenario's picks.
+  function buildPayload() {
+    const sc  = phase3State.lastScorecard;
+    const res = phase3State.lastResult;
+    if (!res || !sc) return null;
+
+    const scenario = res.scenario;
+    const picks = phase3State.scenarioView === 'obvious'
+      ? scenario.obvious.picks
+      : scenario.optimized.picks;
+
+    // City label from select option text (displayed name, not value key)
+    const selectEl = document.getElementById('city-select');
+    const cityName = selectEl
+      ? (selectEl.options[selectEl.selectedIndex] || {}).text || ''
+      : '';
+
+    const pbLow  = parseFloat(sc.pbHigh) || 0; // pbHigh = shorter payback numerically
+    const pbHigh = parseFloat(sc.pbLow)  || 0; // pbLow = longer payback numerically
+
+    const sites = picks.slice(0, 30).map((p, idx) => {
+      const label = p.lat.toFixed(3) + ', ' + p.lng.toFixed(3);
+      return {
+        rank:        idx + 1,
+        label,
+        payback:     pbLow, // per-site payback unavailable without recompute; use blended
+        incCoverage: 0,     // incremental cells not stashed per-site; use 0
+      };
+    });
+
+    return {
+      city:             cityName,
+      coverageNow:      parseFloat(sc.nowPct) / 100 || 0,
+      coverageAfter:    parseFloat(sc.afterPct) / 100 || 0,
+      stations:         sc.stations || 0,
+      capitalDeployed:  sc.totalCost || 0,
+      northStar:        parseFloat(sc.nsLow) || 0,
+      paybackLow:       pbLow,
+      paybackHigh:      pbHigh,
+      sites,
+    };
+  }
+
+  // ruleBasedSummary: PURE deterministic template — never throws on missing fields.
+  // ponytail: simple string template over clamped payload. No randomness.
+  // Ceiling: fixed text; upgrade = weighted template variants by coverage gain.
+  function ruleBasedSummary(payload) {
+    if (!payload) return { executiveSummary: 'No plan loaded.', perSiteRationale: {} };
+
+    const city      = payload.city || 'the city';
+    const nowPct    = isFinite(payload.coverageNow)   ? (payload.coverageNow   * 100).toFixed(1) : '—';
+    const afterPct  = isFinite(payload.coverageAfter) ? (payload.coverageAfter * 100).toFixed(1) : '—';
+    const stations  = payload.stations || 0;
+    const capital   = isFinite(payload.capitalDeployed) ? '$' + Math.round(payload.capitalDeployed).toLocaleString() : '—';
+    const ns        = isFinite(payload.northStar)    ? payload.northStar.toFixed(2)  : '—';
+    const pbL       = isFinite(payload.paybackLow)   ? payload.paybackLow.toFixed(1) : '—';
+    const pbH       = isFinite(payload.paybackHigh)  ? payload.paybackHigh.toFixed(1) : '—';
+
+    const executiveSummary =
+      `This plan for ${city} adds ${stations} battery-swap station${stations !== 1 ? 's' : ''}, ` +
+      `deploying ${capital} in capital and lifting service coverage from ${nowPct}% to ${afterPct}%. ` +
+      `The portfolio delivers approximately ${ns} swap-availabilities per $1,000 deployed (North Star), ` +
+      `with a blended payback range of ${pbL}–${pbH} months. ` +
+      `Sites are spaced for non-overlapping coverage and prioritised by demand gap.`;
+
+    const perSiteRationale = {};
+    const sites = Array.isArray(payload.sites) ? payload.sites : [];
+    for (const s of sites) {
+      const rank = s.rank != null ? String(s.rank) : '?';
+      const label = s.label || 'unknown';
+      const pb    = isFinite(s.payback) ? s.payback.toFixed(1) + ' mo payback' : 'payback unknown';
+      perSiteRationale[rank] = `Site #${rank} at ${label} selected for demand-gap coverage (${pb}).`;
+    }
+
+    return { executiveSummary, perSiteRationale };
+  }
+
+  // renderPanel: show summary in the ai-summary panel.
+  function renderPanel(result, isRuleBased) {
+    const panel = document.getElementById('ai-summary-panel');
+    const el    = document.getElementById('ai-summary-content');
+    if (!panel || !el) return;
+
+    const { executiveSummary, perSiteRationale } = result;
+    const label = isRuleBased
+      ? '<div class="summary-label">rule-based (no AI key)</div>'
+      : '<div class="summary-label">AI-generated</div>';
+
+    const siteLines = Object.entries(perSiteRationale || {}).map(([rank, text]) =>
+      `<div class="summary-site"><strong>#${rank}</strong> ${text}</div>`
+    ).join('');
+
+    el.innerHTML = label +
+      `<div class="summary-body">${executiveSummary}</div>` +
+      (siteLines ? `<div><strong style="font-size:11px">Site rationale:</strong>${siteLines}</div>` : '');
+
+    panel.style.display = '';
+  }
+
+  // generate: POST payload to /api/summary; fallback to ruleBasedSummary on any failure.
+  async function generate() {
+    const payload = buildPayload();
+    if (!payload) return;
+
+    let result;
+    let isRuleBased = false;
+
+    try {
+      const res = await fetch('/api/summary', {
+        method:  'POST',
+        headers: { 'content-type': 'application/json' },
+        body:    JSON.stringify(payload),
+      });
+      if (!res.ok) throw new Error('non-200');
+      const data = await res.json();
+      if (data.fallback || typeof data.executiveSummary !== 'string') {
+        throw new Error('fallback');
+      }
+      result = data;
+    } catch (_) {
+      // Network error, non-200, missing key, or parse fail → deterministic fallback
+      result = ruleBasedSummary(payload);
+      isRuleBased = true;
+    }
+
+    renderPanel(result, isRuleBased);
+  }
+
+  return { generate, buildPayload, ruleBasedSummary };
+})();
+
 // ─── uiControls ─────────────────────────────────────────────────────────────
 const uiControls = (() => {
   const selectEl    = document.getElementById('city-select');
@@ -1829,6 +1999,20 @@ const uiControls = (() => {
         phase3State.viewMode = '2d';
         viewToggle.textContent = 'View: 2D';
       }
+    });
+  }
+
+  // Phase 6: AI Summary button
+  const summaryBtn = document.getElementById('summary-btn');
+  if (summaryBtn) {
+    summaryBtn.addEventListener('click', () => {
+      // Gate: no-op if no plan loaded
+      if (!phase3State.lastResult || !phase3State.lastResult.scenario) return;
+      const picks = phase3State.scenarioView === 'obvious'
+        ? phase3State.lastResult.scenario.obvious.picks
+        : phase3State.lastResult.scenario.optimized.picks;
+      if (!picks || picks.length === 0) return;
+      aiSummary.generate();
     });
   }
 

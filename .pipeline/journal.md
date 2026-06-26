@@ -142,3 +142,29 @@ note: 499 assertions 0 failures (140/94/113/69/83, authoritative node run). All 
 ## 2026-06-25 18:02 — product-qa (confirmation on merged main) · feature: phase-5-globe-toggle
 status: QA PASS — SHIP, no blocking bugs
 note: re-run on merged main HEAD 65c48dd. 499 assertions 0 failures (140/94/113/69/83, authoritative node run). All 5 Phase 5 ACs + all 7 hard rules PASS. 3 non-blocking (dead FORBIDDEN array, both attribution divs in DOM during globe, payback worst-to-best order) — all pre-existing/cosmetic, none fixed. Nothing to fix.
+
+## 2026-06-25 18:57 — RUN START · feature: phase-6-ai-summary-and-deploy
+request: implement phase 6: ai-summary-and-deploy
+branch: ship/20260625-185715-implement-phase-6-ai-summa
+base: 7c3f722a068d111f83f64146c5dacc782ada8222
+
+## 2026-06-26 09:37 — planner FAILED (org spend limit) · feature: phase-6-ai-summary-and-deploy
+status: planner subagent could not run — "monthly spend limit". Orchestrator wrote spec.md inline instead.
+note: model=claude-haiku-4-5, raw fetch (no SDK dep), /api/summary Vercel fn holds ANTHROPIC_API_KEY server-side, deterministic rule-based fallback = keyless path. 1 OPEN QUESTION: deploy ownership (Vercel deploy needs Abhinav account+env var; pipeline builds+verifies locally, hands off deploy steps). Scope-guard edits in test_phase2/3/4/5 + key-never-on-client re-homed as index.html-only assert. Subsequent stages will also run inline if subagents stay blocked.
+
+## 2026-06-26 10:02 — coder · feature: phase-6-ai-summary-and-deploy
+status: implemented (inline spec, independent coder subagent — limit reset)
+files: api/summary.js (new, Vercel fn, haiku-4-5, validate/clamp, fallback:true on any failure), .gitignore (new), test_phase6.js (new, 51 assertions), index.html (ai-summary IIFE + AI Summary button + #ai-summary-panel + lastScorecard stash), test_phase1/2/3/4/5.js (scope-guard edits incl test_phase1 PHASE5_INDICATORS api/summary removal + phase5 key-never-on-client re-home). Self-reported 544 assertions 0 failures (139/93/112/68/81/51).
+note: riskiest = key-never-on-client now enforced only by re-homed index.html-only assert (tester verify index.html truly has no ANTHROPIC_API_KEY/x-api-key/api.anthropic.com); fallback path on missing key + non-200 + parse-fail all return {fallback:true} not 500; ruleBasedSummary must not throw on missing fields; buildPayload reads phase3State.lastScorecard (no recompute). Coder edited test_phase1 (active PHASE5_INDICATORS listed api/summary — legit, differs from spec which said leave untouched).
+
+## 2026-06-26 10:09 — tester · feature: phase-6-ai-summary-and-deploy
+status: tests passed
+note: 647 assertions 0 failures (139/93/112/68/81/154). +103 new in test_phase6: KEY-NEVER-ON-CLIENT (3 forbidden strings absent from index.html + client only hits /api/summary + no sk-ant token); NEVER-DEAD-END (ruleBasedSummary extracted via brace-count, total+pure on {}/null/NaN/Infinity, no literal NaN in output); PROXY FALLBACK via live require()+mock fetch — GET=405, missing key/429/throw/non-JSON all -> {fallback:true} 200, no 500, no leaked body; VALIDATE/CLAMP live (Infinity->min correct, ctrl-char strip, maxLen, sites cap); NO-RECOMPUTE/NO-MUTATION on aiSummary IIFE slice; economics/dedup/banner untouched; attribution 4 strings present; scope-guard re-home verified. No hard-rule violations.
+
+## 2026-06-26 10:15 — reviewer · feature: phase-6-ai-summary-and-deploy
+status: VERDICT: SHIP
+note: all 7 hard rules PASS w/ cited evidence; 5 implementable ROADMAP ACs PASS; AC121 Vercel deploy = explicit deferral to Abhinav, not fail. Key-never-on-client: index.html has zero ANTHROPIC_API_KEY/x-api-key/api.anthropic.com/sk-ant; key only in api/summary.js process.env (87,99); browser only POSTs /api/summary; .gitignore excludes .env; assertion RE-HOMED into test_phase5 s8 + test_phase6 s1/s11 (not just deleted). Never-dead-end: all failure paths -> 200 {fallback:true}, never 500/leak; verified via live require()+mock fetch. Economics/dedup/no-invented-numbers PASS (read-only lastScorecard stash). Scope-guard surgical; test_phase1 PHASE5_INDICATORS edit justified (live-iterated). Reviewer no node (allowlist) -> relied on tester 647/0 but verified test content. 3 non-blocking (per-site payback/incCoverage simplification, deliberate pbLow/pbHigh swap, panel offset).
+
+## 2026-06-26 10:20 — product-qa · feature: phase-6-ai-summary-and-deploy
+status: QA PASS — SHIP, no blocking bugs
+note: 647 assertions 0 failures (139/93/112/68/81/154, authoritative node run). 5 implementable ROADMAP ACs PASS; AC121 Vercel deploy DEFERRED-TO-ABHINAV (not fail). All 7 hard rules PASS: key-never-on-client grep=0 in index.html (re-homed test_phase5+6), never-dead-end via live require()+mock (no key/GET/non-200/throw/non-JSON all -> 200 {fallback:true}, no 500/leak), economics/dedup untouched. 3 non-blocking (per-site payback/incCoverage simplification ponytail, pbLow/pbHigh label, panel offset).
