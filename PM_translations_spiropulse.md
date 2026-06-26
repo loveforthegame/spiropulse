@@ -32,3 +32,14 @@ Plain-English, one line each. What the tech does, no jargon dump.
 - **Turf.js** — the geometry math (distances, areas, clipping roads to grid cells).
 - **globe.gl / three-globe** — the optional cinematic 3D globe view.
 - **Vercel proxy + Anthropic Claude** — optional AI summary; the AI key stays on the server, never in the browser.
+
+## v2 — capacity-aware allocation (what changed under the hood)
+- **Capacity model** — each station now has a daily ceiling (batteries × cycles/day). Demand is routed to the nearest station; if routed demand tops the ceiling, the station is "starved" and only partly serves its area.
+- **Served-swaps score** — the success number is now "extra swaps actually served per $1,000," not "map coverage per $1,000." Counted once per neighbourhood, capped by physical capacity.
+- **Three-way compare** — naive (busy spots, no spacing) vs competent (busy spots, spaced out) vs optimized (best swaps-served per dollar). The optimized plan is built to beat both.
+- **Decongestion** — the optimizer also values a new station for relieving an overloaded neighbour, not just for covering blank map.
+- **Realistic demo network** — 38 approximate Nairobi stations, sized roughly to local demand with a few overloaded hotspots; permanently labelled "approximate / illustrative — not official Spiro data."
+- **Partner snapping** — candidate sites snap to a nearby real fuel station or supermarket from the map data already loaded (you build where a partner gives you space). No new data source.
+- **Assumptions & Data drawer** — a top-bar button opens a panel: every assumption with its live value, the public-data stand-in, why it's reasonable, and the exact Spiro data that would replace it; plus a ranked "data we'd ask for" list. Reads live values, makes no network calls.
+- **New dial: cycles/battery/day** (default 3.5) — turns a station's battery count into its daily swap capacity. One of the two highest-impact assumptions alongside city daily swaps.
+- **Deliberately NOT built (needs Spiro's private data → v3):** real-time peak-hour stockout prediction, battery rebalancing, and calibrating the demand map against real swap logs. Surfaced only as a "plug your swap logs here" hook.
