@@ -70,11 +70,19 @@ function extractIIFE(src, varName) {
   return m[1];
 }
 
-let coverageModel;
+let coverageModel, demandModel;
 {
   const cmBody = extractIIFE(SRC, 'coverageModel');
   coverageModel = new Function('turf', 'const coverageModel = (() => {' + cmBody + '})(); return coverageModel;')(turfStub);
+
+  // demandModel extracted so section 14 can validate on the REAL Nairobi demand surface
+  // (SAMPLE_POIS + 40×40 grid), matching dump.md's "default Nairobi load", not a uniform toy grid.
+  const dmBody = extractIIFE(SRC, 'demandModel');
+  demandModel = new Function('turf', 'const demandModel = (() => {' + dmBody + '})(); return demandModel;')(turfStub);
 }
+
+// SAMPLE_POIS: the bundled 110-POI realistic Nairobi fallback used for the real demand surface.
+const SAMPLE_POIS = eval(SRC.match(/const SAMPLE_POIS = (\[[\s\S]*?\]);/)[1]);
 
 // ─── helper: make a minimal cell grid ────────────────────────────────────────
 // Returns N cells laid out east-west at a fixed latitude.
@@ -294,28 +302,13 @@ console.log('\n-- CRITICAL: default Nairobi load starvedCount >= 1 --');
   assert(errors.length === 0, 'sample-stations.csv parses with no errors', errors);
   assert(sites.length >= 30, 'CSV yields >= 30 stations', sites.length);
 
-  // Build a minimal demand surface: equal-demand cells covering the Nairobi bbox.
-  // Use a coarse grid so the test runs quickly. Demand is uniform (1.0 per cell) so
-  // absDemand per cell = cityDailySwaps / numCells, reflecting realistic load.
-  const NAIROBI_BBOX = [36.65, -1.40, 37.05, -1.16]; // [west, south, east, north]
-  const rows = 8, cols = 10; // 80 cells — coarse but representative
-  const [west, south, east, north] = NAIROBI_BBOX;
-  const cellW = (east  - west)  / cols;
-  const cellH = (north - south) / rows;
-  const liveCells = [];
-  for (let r = 0; r < rows; r++) {
-    for (let c = 0; c < cols; c++) {
-      const cLng = west  + (c + 0.5) * cellW;
-      const cLat = south + (r + 0.5) * cellH;
-      liveCells.push({
-        row: r, col: c,
-        centerLng: cLng, centerLat: cLat,
-        polygon: turfStub.bboxPolygon([cLng - cellW/2, cLat - cellH/2, cLng + cellW/2, cLat + cellH/2]),
-        demand: 1.0, // uniform demand — tests capacity model correctness
-        roadDensity: 0, nearestSiteDist: Infinity, covered: false, gap: 0,
-      });
-    }
-  }
+  // Build the REAL non-uniform Nairobi demand surface (dump.md "default Nairobi load"):
+  // 40×40 grid over the Nairobi bbox, demand from the bundled SAMPLE_POIS at default levers.
+  // A uniform toy grid is NOT representative — starvation must be validated on the surface the
+  // app actually renders, where demand concentrates on the CBD/markets/corridors.
+  const NAIROBI_BBOX = [36.65, -1.40, 37.05, -1.16]; // [minLon, minLat, maxLon, maxLat]
+  const liveCells = demandModel.buildGrid(NAIROBI_BBOX);
+  demandModel.computeDemand(liveCells, SAMPLE_POIS, [], 0, 600, 0.2); // lambda 600, alpha 0.2 (defaults)
 
   // Default Nairobi parameters from spec
   const cityDailySwaps = 5000;

@@ -139,6 +139,30 @@
     #ai-summary-panel .summary-body { margin-bottom: 8px; font-size: 11px; line-height: 1.5; }
     #ai-summary-panel .summary-site { font-size: 11px; color: #555; padding: 3px 0; border-top: 1px solid #e5e7eb; }
     #ai-summary-panel .summary-label { color: #888; font-size: 10px; margin-bottom: 4px; font-style: italic; }
+    /* Phase v2-5: Assumptions & Data drawer */
+    #assumptions-pill { font-size: 12px; padding: 3px 7px; border: 1px solid #ccc; border-radius: 4px; background: #fff; cursor: pointer; }
+    #drawer-overlay { display: none; position: fixed; inset: 0; z-index: 20; background: rgba(0,0,0,0.15); }
+    #assumptions-drawer {
+      position: fixed; top: 0; right: 0; bottom: 0; width: 400px; z-index: 21;
+      background: #fff; box-shadow: -2px 0 8px rgba(0,0,0,0.15);
+      transform: translateX(100%); transition: transform 0.2s ease;
+      overflow-y: auto; display: flex; flex-direction: column;
+    }
+    #assumptions-drawer.open { transform: translateX(0); }
+    #drawer-header { display: flex; justify-content: space-between; align-items: center; padding: 10px 14px; border-bottom: 1px solid #e5e7eb; font-size: 13px; font-weight: 700; flex-shrink: 0; }
+    #drawer-close { font-size: 18px; line-height: 1; border: none; background: none; cursor: pointer; padding: 0 4px; color: #555; }
+    #drawer-body { padding: 12px 14px; font-size: 12px; flex: 1; }
+    .drawer-framing { font-size: 11px; color: #555; margin-bottom: 10px; line-height: 1.5; padding: 6px 8px; background: #f8fafc; border-radius: 4px; border: 1px solid #e5e7eb; }
+    .drawer-table { width: 100%; border-collapse: collapse; font-size: 11px; margin-bottom: 10px; }
+    .drawer-table th { font-size: 10px; font-weight: 600; color: #888; text-align: left; padding: 3px 4px; border-bottom: 1px solid #e5e7eb; }
+    .drawer-table td { padding: 4px; vertical-align: top; border-bottom: 1px solid #f3f4f6; line-height: 1.4; }
+    .drawer-table td:first-child { font-weight: 600; color: #111; }
+    .impact-high { display: inline-block; background: #fef3c7; color: #92400e; border-radius: 3px; padding: 0 4px; font-size: 10px; font-weight: 700; }
+    .impact-med  { display: inline-block; background: #eff6ff; color: #1e40af; border-radius: 3px; padding: 0 4px; font-size: 10px; font-weight: 700; }
+    .impact-low  { display: inline-block; background: #f0fdf4; color: #166534; border-radius: 3px; padding: 0 4px; font-size: 10px; font-weight: 700; }
+    .drawer-wish-list { margin-top: 8px; font-size: 11px; }
+    .drawer-wish-list h5 { font-size: 11px; font-weight: 700; color: #111; margin-bottom: 5px; }
+    .drawer-wish-list ol { padding-left: 18px; line-height: 1.8; color: #555; }
   </style>
 </head>
 <body>
@@ -161,6 +185,7 @@
   <button id="layer-toggle" title="Toggle between demand heatmap and gap layer">Show: Demand</button>
   <button id="view-toggle" title="Toggle 2D/3D globe view">View: 2D</button>
   <button id="summary-btn" title="Generate AI summary of the current plan" disabled>AI Summary</button>
+  <button id="assumptions-pill" title="Assumptions &amp; Data">&#9432; Assumptions &amp; Data</button>
   <label for="csv-upload" style="font-size:13px;color:#555;">Stations CSV:</label>
   <input id="csv-upload" type="file" accept=".csv,text/csv" />
   <span id="csv-msg"></span>
@@ -193,6 +218,9 @@
   </label>
   <label>Batteries/station <span>assumption</span>
     <input type="number" id="lever-batteries" value="20" min="1" max="200" step="1" />
+  </label>
+  <label>Cycles/battery/day <span>assumption</span>
+    <input type="number" id="lever-cyclesPerBatteryPerDay" value="3.5" min="2" max="6" step="0.1" />
   </label>
   <label>Battery capex ($) <span>assumption</span>
     <input type="number" id="lever-batteryCapex" value="600" min="100" max="5000" step="50" />
@@ -229,7 +257,7 @@
     <div id="p3-econ-content">Run a city to see economics.</div>
   </div>
 
-  <button id="scenario-toggle">Optimized | Obvious</button>
+  <button id="scenario-toggle">View: Optimized</button>
   <div id="aha-explain"></div>
 
   <div id="scorecard-panel">
@@ -251,6 +279,15 @@
 <div id="ai-summary-panel">
   <h4>Plan Summary</h4>
   <div id="ai-summary-content"><span style="color:#888;font-size:11px">Click "AI Summary" to generate a plan summary.</span></div>
+</div>
+
+<div id="drawer-overlay"></div>
+<div id="assumptions-drawer">
+  <div id="drawer-header">
+    <span>Assumptions &amp; Data</span>
+    <button id="drawer-close" title="Close">&times;</button>
+  </div>
+  <div id="drawer-body"></div>
 </div>
 
 <script>
@@ -611,7 +648,82 @@ const coverageModel = (() => {
     return { sites, errors };
   }
 
-  return { computeCoverage, parseCSV, R, TAU, sigmoid };
+  // v2-1 F-D3: stationCapacity — capacity = batteries * cycles.
+  // ponytail: site.batteries defaults to defaultBatteries (lever) when missing/invalid.
+  // Ceiling: fractional battery state-of-charge not modelled; upgrade = SoC-weighted capacity.
+  function stationCapacity(site, defaultBatteries, cycles) {
+    const bat = (site && isFinite(site.batteries) && site.batteries > 0) ? site.batteries : defaultBatteries;
+    return bat * cycles;
+  }
+
+  // v2-1 F-D3: computeCapacity — capacity-aware allocation.
+  // Nearest-only assignment: each cell → nearest site within radiusM. Mutates cells in place (same convention as computeCoverage).
+  // ponytail: splitting demand across multiple stations is the stated upgrade path (ceiling: nearest-only).
+  // Ceiling: O(cells × sites) distance computation; upgrade = spatial index.
+  function computeCapacity(cells, sites, radiusM, cityDailySwaps, cycles, defaultBatteries) {
+    const radius = (typeof radiusM === 'number' && isFinite(radiusM) && radiusM > 0) ? radiusM : R;
+    const cds    = (typeof cityDailySwaps  === 'number' && isFinite(cityDailySwaps)  && cityDailySwaps  > 0) ? cityDailySwaps  : 5000;
+    const cyc    = (typeof cycles          === 'number' && isFinite(cycles)          && cycles          > 0) ? cycles          : 3.5;
+    const defBat = (typeof defaultBatteries === 'number' && isFinite(defaultBatteries) && defaultBatteries > 0) ? defaultBatteries : 20;
+
+    const sumDemand = cells.reduce((s, c) => s + c.demand, 0);
+
+    if (sumDemand <= 0) {
+      for (const c of cells) { c.absDemand = 0; c.servedSwaps = 0; c.assignedSite = -1; }
+      return { stations: (sites || []).map(s => ({ lat: s.lat, lng: s.lng, batteries: s.batteries, capacity: stationCapacity(s, defBat, cyc), load: 0, utilization: 0, starved: false })), cells, totalServed: 0, totalAbsDemand: 0, starvedCount: 0 };
+    }
+
+    // Step 2: absDemand proportional to demand fraction
+    for (const c of cells) { c.absDemand = (c.demand / sumDemand) * cds; }
+
+    if (!sites || sites.length === 0) {
+      for (const c of cells) { c.servedSwaps = 0; c.assignedSite = -1; }
+      return { stations: [], cells, totalServed: 0, totalAbsDemand: cds, starvedCount: 0 };
+    }
+
+    // Step 3: per-station accumulators
+    const sd = sites.map(s => ({ site: s, capacity: stationCapacity(s, defBat, cyc), load: 0 }));
+    const sitePts = sites.map(s => turf.point([s.lng, s.lat]));
+
+    for (const c of cells) {
+      const center = turf.point([c.centerLng, c.centerLat]);
+      let minDist = Infinity;
+      let idx = -1;
+      for (let i = 0; i < sitePts.length; i++) {
+        const d = turf.distance(center, sitePts[i], { units: 'meters' });
+        if (d < minDist && d <= radius) { minDist = d; idx = i; }
+      }
+      c.assignedSite = idx;
+      if (idx >= 0) sd[idx].load += c.absDemand;
+    }
+
+    // Step 4: per-station utilization + starved flag
+    for (const s of sd) {
+      s.utilization = s.capacity > 0 ? s.load / s.capacity : (s.load > 0 ? Infinity : 0);
+      s.starved = s.load > s.capacity;
+    }
+
+    // Step 5: per-cell servedSwaps
+    let totalServed = 0;
+    for (const c of cells) {
+      if (c.assignedSite < 0) { c.servedSwaps = 0; }
+      else {
+        const st = sd[c.assignedSite];
+        const ratio = st.capacity > 0 ? Math.min(1, st.capacity / st.load) : 0;
+        c.servedSwaps = c.absDemand * ratio;
+      }
+      totalServed += c.servedSwaps;
+    }
+
+    const starvedCount = sd.filter(s => s.starved).length;
+    const stations = sd.map(s => ({
+      lat: s.site.lat, lng: s.site.lng, batteries: s.site.batteries,
+      capacity: s.capacity, load: s.load, utilization: s.utilization, starved: s.starved,
+    }));
+    return { stations, cells, totalServed, totalAbsDemand: cds, starvedCount };
+  }
+
+  return { computeCoverage, parseCSV, R, TAU, sigmoid, stationCapacity, computeCapacity };
 })();
 
 
@@ -635,21 +747,49 @@ const optimizer = (() => {
     return R * 2 * Math.asin(Math.sqrt(a));
   }
 
-  // generateCandidates: top CANDIDATE_TOP_N cells by gap, cell centroid as location.
-  // Excludes candidates within any noGoZone's radius.
-  // ponytail: no OSM snapping in v1; candidate = cell centroid [centerLng, centerLat].
-  // Upgrade = snap to nearest fuel/supermarket POI within cell.
+  // generateCandidates: top CANDIDATE_TOP_N cells by gap. v2-4: snaps to POI inside cell.
+  // ponytail: snap targets restricted to fuel/supermarket POIs already fetched.
+  // Ceiling: shop=mall/other types as snap targets requires extending the Overpass query (not built).
+  // Upgrade: extend Overpass query + pass additional POI types via opts.pois.
   function generateCandidates(cells, opts) {
     const noGoZones = (opts && opts.noGoZones) || [];
+    // v2-4: amenity=fuel and shop=supermarket POIs only (already-fetched set, no new API)
+    const snapPois = ((opts && opts.pois) || []).filter(p =>
+      p.type === 'amenity=fuel' || p.type === 'shop=supermarket'
+    );
+
     const sorted = cells.slice().sort((a, b) => b.gap - a.gap);
     const top = sorted.slice(0, CANDIDATE_TOP_N);
-    return top.filter(cell => {
+
+    return top.map(cell => {
+      let lng = cell.centerLng;
+      let lat = cell.centerLat;
+      let snapped = false;
+
+      if (snapPois.length > 0) {
+        // Find POIs inside this cell polygon
+        const inCell = snapPois.filter(p =>
+          turf.booleanPointInPolygon(turf.point([p.lon, p.lat]), cell.polygon)
+        );
+        if (inCell.length > 0) {
+          // Snap to the one nearest the cell centroid
+          let minD = Infinity;
+          for (const p of inCell) {
+            const d = haversineM(p.lon, p.lat, cell.centerLng, cell.centerLat);
+            if (d < minD) { minD = d; lng = p.lon; lat = p.lat; }
+          }
+          snapped = true;
+        }
+      }
+
+      return { lng, lat, cellRef: cell, snapped };
+    }).filter(cand => {
+      // No-go zone exclusion on final (snapped) location
       for (const z of noGoZones) {
-        const d = haversineM(cell.centerLng, cell.centerLat, z.lng, z.lat);
-        if (d <= z.radiusM) return false;
+        if (haversineM(cand.lng, cand.lat, z.lng, z.lat) <= z.radiusM) return false;
       }
       return true;
-    }).map(cell => ({ lng: cell.centerLng, lat: cell.centerLat, cellRef: cell }));
+    });
   }
 
   // marginalValue: how much coverage a candidate adds given current (existing+picked) sites.
@@ -672,34 +812,56 @@ const optimizer = (() => {
     return { marginalAvailability, deltaCoverage };
   }
 
+  // v2-2 F-E5: servedSwaps — total served swaps for a given portfolio (capacity-bounded).
+  // ponytail: creates a work-copy so computeCapacity does not mutate caller's cells.
+  function servedSwaps(cells, sites, R, cityDailySwaps, cycles, defaultBatteries) {
+    const work = cells.map(c => Object.assign({}, c));
+    return coverageModel.computeCapacity(work, sites, R, cityDailySwaps, cycles, defaultBatteries).totalServed;
+  }
+
+  // v2-2 F-E5: marginalServed — served(sites+candidate) - served(sites).
+  // Captures BOTH (a) serving previously-unserved demand AND (b) decongestion at a starved neighbor.
+  function marginalServed(cells, candidate, sites, R, cityDailySwaps, cycles, defaultBatteries) {
+    const base = servedSwaps(cells, sites, R, cityDailySwaps, cycles, defaultBatteries);
+    const withC = servedSwaps(cells, sites.concat([candidate]), R, cityDailySwaps, cycles, defaultBatteries);
+    return withC - base;
+  }
+
+  // v2-2 F-E5: servedSwapsGained — portfolio-deduped delta. Invariant: 0 ≤ result ≤ cityDailySwaps.
+  function servedSwapsGained(cells, existingSites, picks, R, cityDailySwaps, cycles, defaultBatteries) {
+    const base     = servedSwaps(cells, existingSites, R, cityDailySwaps, cycles, defaultBatteries);
+    const withPick = servedSwaps(cells, existingSites.concat(picks), R, cityDailySwaps, cycles, defaultBatteries);
+    return withPick - base;
+  }
+
   // greedySelect: budget-constrained greedy optimizer. dump F-E3 / ROADMAP line 68.
   // Returns { picks, totalCost }.
   // Guarantees: totalCost ≤ budget; no two picks within minSpacingM.
-  function greedySelect(cells, candidates, sites, budget, siteCost, minSpacingM, radiusM) {
-    const spacing = (typeof minSpacingM === 'number' && isFinite(minSpacingM) && minSpacingM > 0) ? minSpacingM : MIN_SPACING_M;
-    const R = (typeof radiusM === 'number' && isFinite(radiusM) && radiusM > 0) ? radiusM : coverageModel.R;
+  // v2-2: extended signature with cityDailySwaps/cycles/defaultBatteries (optional, backward-compat).
+  // When called from v1 tests without capacity params, defaults (5000/3.5/20) are used.
+  // ponytail: O(candidates × picks) capacity recomputes per pool pass — acceptable at city scale.
+  // Ceiling: incremental load deltas / spatial index as upgrade path.
+  function greedySelect(cells, candidates, sites, budget, siteCost, minSpacingM, radiusM, cityDailySwaps, cycles, defaultBatteries) {
+    const spacing = (typeof minSpacingM    === 'number' && isFinite(minSpacingM)    && minSpacingM    > 0) ? minSpacingM    : MIN_SPACING_M;
+    const R       = (typeof radiusM        === 'number' && isFinite(radiusM)        && radiusM        > 0) ? radiusM        : coverageModel.R;
+    const cityDS  = (typeof cityDailySwaps === 'number' && isFinite(cityDailySwaps) && cityDailySwaps > 0) ? cityDailySwaps : 5000;
+    const cyc     = (typeof cycles         === 'number' && isFinite(cycles)         && cycles         > 0) ? cycles         : 3.5;
+    const defBat  = (typeof defaultBatteries === 'number' && isFinite(defaultBatteries) && defaultBatteries > 0) ? defaultBatteries : 20;
+
     let remaining = budget;
     const picks = [];
-    // Working copy of cells so we can mutate covered state during greedy loop
-    // ponytail: shallow-copies cells for covered mutation; original cells untouched after return.
-    // Ceiling: 1600 cells × 40 candidates × iterations; acceptable at city scale.
-    const workCells = cells.map(c => Object.assign({}, c));
-
-    // Build current coverage from existing sites
-    coverageModel.computeCoverage(workCells, sites, R);
-
     let pool = candidates.slice();
 
     while (pool.length > 0) {
       if (remaining < siteCost) break;
 
-      // Compute marginal value for every remaining candidate vs current workCells state
+      // v2-2: score by marginalServed per dollar (capacity-bounded served swaps, deduped)
       let bestIdx = -1;
       let bestVal = -1;
       for (let i = 0; i < pool.length; i++) {
-        const { marginalAvailability } = marginalValue(workCells, pool[i], picks.concat(sites), R);
-        const apd = siteCost > 0 ? marginalAvailability / siteCost : 0;
-        if (apd > bestVal) { bestVal = apd; bestIdx = i; }
+        const ms = marginalServed(cells, pool[i], sites.concat(picks), R, cityDS, cyc, defBat);
+        const scorePerDollar = siteCost > 0 ? ms / siteCost : 0;
+        if (scorePerDollar > bestVal) { bestVal = scorePerDollar; bestIdx = i; }
       }
 
       if (bestIdx === -1) break;
@@ -708,7 +870,6 @@ const optimizer = (() => {
       // Enforce min spacing against existing sites AND already-picked sites
       const tooClose = [...sites, ...picks].some(s => haversineM(pick.lng, pick.lat, s.lng, s.lat) < spacing);
       if (tooClose) {
-        // Remove from pool; can't place here
         pool.splice(bestIdx, 1);
         continue;
       }
@@ -716,18 +877,14 @@ const optimizer = (() => {
       picks.push(pick);
       remaining -= siteCost;
 
-      // Update coverage with the newly picked site
-      coverageModel.computeCoverage(workCells, sites.concat(picks), R);
-
-      // Remove pick from pool (i === bestIdx) and drop candidates too close to it
+      // Remove pick from pool and drop candidates too close to the new pick
       pool = pool.filter((c, i) => {
         if (i === bestIdx) return false;
         return haversineM(c.lng, c.lat, pick.lng, pick.lat) >= spacing;
       });
     }
 
-    const totalCost = picks.length * siteCost;
-    return { picks, totalCost };
+    return { picks, totalCost: picks.length * siteCost };
   }
 
   // portfolioCoverageGain: compute demand-weighted coverage delta from adding picks to existing sites.
@@ -741,37 +898,56 @@ const optimizer = (() => {
     return (newPct - basePct) / 100; // fraction, not percent
   }
 
-  // scenarioCompare: dump F-E4 / ROADMAP line 69.
-  // optimized = greedySelect result. obvious = top-demand-density ranking (ignores overlap).
-  // Returns { optimized, obvious } each with { picks, totalCost, coverageGain }.
-  function scenarioCompare(cells, candidates, sites, budget, siteCost, minSpacingM, radiusM) {
-    const spacing = (typeof minSpacingM === 'number' && isFinite(minSpacingM) && minSpacingM > 0) ? minSpacingM : MIN_SPACING_M;
-    const R = (typeof radiusM === 'number' && isFinite(radiusM) && radiusM > 0) ? radiusM : coverageModel.R;
+  // scenarioCompare: returns { optimized, obvious, competent } each with { picks, totalCost, coverageGain, servedGained }.
+  // v2-2: extended with capacity params (optional, backward-compat defaults).
+  // v2-3 F-E6: 'obvious' = naive demand-rank no-spacing; 'competent' = demand-rank WITH spacing.
+  // ponytail: 'obvious' key retained to avoid breaking shipped refs/tests — labelled "Naive" in UI.
+  function scenarioCompare(cells, candidates, sites, budget, siteCost, minSpacingM, radiusM, cityDailySwaps, cycles, defaultBatteries) {
+    const spacing = (typeof minSpacingM    === 'number' && isFinite(minSpacingM)    && minSpacingM    > 0) ? minSpacingM    : MIN_SPACING_M;
+    const R       = (typeof radiusM        === 'number' && isFinite(radiusM)        && radiusM        > 0) ? radiusM        : coverageModel.R;
+    const cityDS  = (typeof cityDailySwaps === 'number' && isFinite(cityDailySwaps) && cityDailySwaps > 0) ? cityDailySwaps : 5000;
+    const cyc     = (typeof cycles         === 'number' && isFinite(cycles)         && cycles         > 0) ? cycles         : 3.5;
+    const defBat  = (typeof defaultBatteries === 'number' && isFinite(defaultBatteries) && defaultBatteries > 0) ? defaultBatteries : 20;
 
-    // Optimized path
-    const optResult = greedySelect(cells, candidates, sites, budget, siteCost, spacing, R);
-    const optGain = portfolioCoverageGain(cells, sites, optResult.picks, R);
+    // Optimized: greedySelect on served-swaps/$
+    const optResult   = greedySelect(cells, candidates, sites, budget, siteCost, spacing, R, cityDS, cyc, defBat);
+    const optGain     = portfolioCoverageGain(cells, sites, optResult.picks, R);
+    const optServed   = servedSwapsGained(cells, sites, optResult.picks, R, cityDS, cyc, defBat);
 
-    // Obvious path: rank by cell demand (raw demand density), ignore overlap, pick until budget exhausted.
-    // ponytail: "obvious" ignores marginal overlap — spacing enforced per dump "ignore overlap" note.
-    // Ceiling: obvious is purely illustrative to show optimizer wins; upgrade = full demand-rank with spacing.
+    // Obvious (naive): demand-rank, no spacing — purely illustrative strawman
     const obviousCandidates = candidates.slice().sort((a, b) => b.cellRef.demand - a.cellRef.demand);
     const obviousPicks = [];
-    let obviousRemaining = budget;
+    let obviousRem = budget;
     for (const c of obviousCandidates) {
-      if (obviousRemaining < siteCost) break;
+      if (obviousRem < siteCost) break;
       obviousPicks.push(c);
-      obviousRemaining -= siteCost;
+      obviousRem -= siteCost;
     }
-    const obviousGain = portfolioCoverageGain(cells, sites, obviousPicks, R);
+    const obviousGain   = portfolioCoverageGain(cells, sites, obviousPicks, R);
+    const obviousServed = servedSwapsGained(cells, sites, obviousPicks, R, cityDS, cyc, defBat);
+
+    // v2-3 F-E6: Competent = demand-rank WITH min-spacing (competent human planner)
+    const competentCandidates = candidates.slice().sort((a, b) => b.cellRef.demand - a.cellRef.demand);
+    const competentPicks = [];
+    let competentRem = budget;
+    for (const c of competentCandidates) {
+      if (competentRem < siteCost) break;
+      const tooClose = [...sites, ...competentPicks].some(s => haversineM(c.lng, c.lat, s.lng, s.lat) < spacing);
+      if (tooClose) continue;
+      competentPicks.push(c);
+      competentRem -= siteCost;
+    }
+    const competentGain   = portfolioCoverageGain(cells, sites, competentPicks, R);
+    const competentServed = servedSwapsGained(cells, sites, competentPicks, R, cityDS, cyc, defBat);
 
     return {
-      optimized: { picks: optResult.picks, totalCost: optResult.totalCost, coverageGain: optGain },
-      obvious:   { picks: obviousPicks,    totalCost: obviousPicks.length * siteCost, coverageGain: obviousGain },
+      optimized: { picks: optResult.picks,  totalCost: optResult.totalCost,            coverageGain: optGain,       servedGained: optServed      },
+      obvious:   { picks: obviousPicks,      totalCost: obviousPicks.length * siteCost,  coverageGain: obviousGain,   servedGained: obviousServed  },
+      competent: { picks: competentPicks,    totalCost: competentPicks.length * siteCost, coverageGain: competentGain, servedGained: competentServed },
     };
   }
 
-  return { generateCandidates, marginalValue, greedySelect, scenarioCompare, portfolioCoverageGain, MIN_SPACING_M, CANDIDATE_TOP_N };
+  return { generateCandidates, marginalValue, greedySelect, scenarioCompare, portfolioCoverageGain, MIN_SPACING_M, CANDIDATE_TOP_N, servedSwaps, marginalServed, servedSwapsGained };
 })();
 
 
@@ -835,7 +1011,16 @@ const economics = (() => {
     return availabilityGained / (capitalDeployed / 1000);
   }
 
-  return { demandShare, perSite, withRange, northStar };
+  // v2-2 F-E5: northStarServed — additional demand SERVED per $1k deployed (capacity-bounded, deduped).
+  // Band must RECOMPUTE at cityDailySwaps×0.8/×1.2 — served is sub-linear in cityDailySwaps
+  // (capacity is fixed while load scales), so the v1 ×0.8/×1.2-on-result shortcut is INVALID here.
+  function northStarServed(cells, existingSites, picks, capitalDeployed, R, cityDailySwaps, cycles, defaultBatteries) {
+    if (capitalDeployed <= 0) return 0;
+    const gained = optimizer.servedSwapsGained(cells, existingSites, picks, R, cityDailySwaps, cycles, defaultBatteries);
+    return gained / (capitalDeployed / 1000);
+  }
+
+  return { demandShare, perSite, withRange, northStar, northStarServed };
 })();
 
 
@@ -1089,6 +1274,7 @@ const PHASE3_DEFAULTS = {
   R:               1500,
   lambda:          600,
   alpha:           0.2,
+  cyclesPerBatteryPerDay: 3.5, // v2-1 F-A3: default 3.5, range 2–6
 };
 
 const phase3State = {
@@ -1150,20 +1336,32 @@ function runPhase3(result, bbox, sites) {
   phase3State.lastPois  = pois;
 
   const sc = siteCapex(l);
-  const candidates = optimizer.generateCandidates(cells, { noGoZones: phase3State.noGoZones });
-  const scenario   = optimizer.scenarioCompare(cells, candidates, sites, l.budget, sc, optimizer.MIN_SPACING_M, l.R);
+  // v2-4: pass pois for POI-snapping of candidates (no new API)
+  const candidates = optimizer.generateCandidates(cells, { noGoZones: phase3State.noGoZones, pois });
+  // v2-2: pass capacity params; v2-3: scenarioCompare now returns optimized/competent/obvious
+  const scenario   = optimizer.scenarioCompare(cells, candidates, sites, l.budget, sc, optimizer.MIN_SPACING_M, l.R, l.cityDailySwaps, l.cyclesPerBatteryPerDay, l.batteries);
 
   const picks = scenario.optimized.picks;
   const totalCost = scenario.optimized.totalCost;
 
-  // North Star (deduped, portfolio delta)
-  const nsVal = economics.northStar(cells, sites, picks, totalCost, l.cityDailySwaps, l.R);
+  // v2-2: North Star using served-swaps metric
+  const nsVal = economics.northStarServed(cells, sites, picks, totalCost, l.R, l.cityDailySwaps, l.cyclesPerBatteryPerDay, l.batteries);
 
-  phase3State.lastResult   = { picks, totalCost, scenario, northStarVal: nsVal };
+  // v2-1: compute capacity for full portfolio to flag starved stations on the map
+  // ponytail: single capacity pass over rendered portfolio; no per-frame recompute.
+  const capResult = coverageModel.computeCapacity(
+    cells.map(c => Object.assign({}, c)),
+    sites.concat(picks), l.R, l.cityDailySwaps, l.cyclesPerBatteryPerDay, l.batteries
+  );
+  const existingSiteCapacity = capResult.stations.slice(0, sites.length);
+
+  phase3State.lastResult = { picks, totalCost, scenario, northStarVal: nsVal, capResult };
 
   // Render recommended markers on map
   if (map.isStyleLoaded()) {
     renderCoverageRadiiLayer(sites, l.R);
+    // v2-1: pass capacity for starved flags
+    renderStationsLayer(sites, existingSiteCapacity);
     renderRecommendedLayer(picks);
     renderNoGoLayer(phase3State.noGoZones);
   }
@@ -1172,9 +1370,9 @@ function runPhase3(result, bbox, sites) {
   updatePhase3Panel(cells, sites, picks, totalCost, nsVal, l, sc);
   updateScenarioView(cells, sites, l, sc);
 
-  // Phase 5: if globe view is active, re-sync with new cached data (city change, lever change)
+  // Phase 5: re-sync globe with new scenario data if 3D active
   if (phase3State.viewMode === '3d' && viz3d.isAvailable()) {
-    const viewPicks = scenario[phase3State.scenarioView] ? scenario[phase3State.scenarioView].picks : picks;
+    const viewPicks = (scenario[phase3State.scenarioView] || scenario.optimized).picks;
     viz3d.show(cells, sites, viewPicks, phase3State.lastCentroid);
   }
 }
@@ -1196,10 +1394,14 @@ function updatePhase3Panel(cells, sites, picks, totalCost, nsVal, l, sc) {
   const ds = economics.demandShare(cells, firstPick, l.R, sumAll);
   const band = economics.withRange(ds, l.captureFactor, l.cityDailySwaps, l.revenuePerSwap, sc);
 
-  // North Star band: vary cityDailySwaps ±20% (northStar is linear in cityDailySwaps)
-  const nsLow  = isFinite(nsVal) ? (nsVal * 0.8).toFixed(1) : '—';
-  const nsHigh = isFinite(nsVal) ? (nsVal * 1.2).toFixed(1) : '—';
+  // v2-2: NS band must recompute served at cityDailySwaps×0.8/×1.2 (sub-linear, not ×result shortcut)
   const nsMid  = isFinite(nsVal) ? nsVal.toFixed(1) : '—';
+  const nsLow  = isFinite(nsVal) && totalCost > 0
+    ? economics.northStarServed(cells, sites, picks, totalCost, l.R, l.cityDailySwaps * 0.8, l.cyclesPerBatteryPerDay, l.batteries).toFixed(1)
+    : '—';
+  const nsHigh = isFinite(nsVal) && totalCost > 0
+    ? economics.northStarServed(cells, sites, picks, totalCost, l.R, l.cityDailySwaps * 1.2, l.cyclesPerBatteryPerDay, l.batteries).toFixed(1)
+    : '—';
 
   const pbLow  = isFinite(band.paybackMonths.low)  ? band.paybackMonths.low.toFixed(1)  : '—';
   const pbHigh = isFinite(band.paybackMonths.high) ? band.paybackMonths.high.toFixed(1) : '—';
@@ -1279,14 +1481,19 @@ function renderGapLayer(cells) {
   }
 }
 
-function renderStationsLayer(sites) {
+// v2-1: capacityStations is an optional array from computeCapacity().stations (same order as sites).
+// When provided, starved=true stations are painted red; others remain blue.
+function renderStationsLayer(sites, capacityStations) {
   const geojson = {
     type: 'FeatureCollection',
-    features: sites.map(s => ({
-      type: 'Feature',
-      geometry: { type: 'Point', coordinates: [s.lng, s.lat] },
-      properties: { batteries: s.batteries || 0 },
-    })),
+    features: sites.map((s, i) => {
+      const cap = capacityStations && capacityStations[i];
+      return {
+        type: 'Feature',
+        geometry: { type: 'Point', coordinates: [s.lng, s.lat] },
+        properties: { batteries: s.batteries || 0, starved: cap ? !!cap.starved : false },
+      };
+    }),
   };
   if (map.getSource('stations')) {
     map.getSource('stations').setData(geojson);
@@ -1298,7 +1505,8 @@ function renderStationsLayer(sites) {
       source: 'stations',
       paint: {
         'circle-radius': 8,
-        'circle-color': '#2563eb',
+        // v2-1: starved stations painted red via MapLibre expression
+        'circle-color': ['case', ['get', 'starved'], '#c0392b', '#2563eb'],
         'circle-opacity': 0.9,
         'circle-stroke-width': 2,
         'circle-stroke-color': '#fff',
@@ -1450,18 +1658,19 @@ function buildRationaleString(pick, pois, sites) {
 }
 
 // updateScenarioView: re-render scorecard + ranked cards + recommended markers for the selected scenario.
+// v2-3: handles three-state view (optimized / competent / obvious).
 // Does NOT mutate phase3State.lastResult — read-only view over the existing scenario data.
 function updateScenarioView(cells, sites, l, sc) {
   if (!phase3State.lastResult) return;
   const scenario = phase3State.lastResult.scenario;
   const view = phase3State.scenarioView;
-  const picked = view === 'obvious' ? scenario.obvious : scenario.optimized;
+  // v2-3: support 'optimized' | 'competent' | 'obvious'
+  const picked = scenario[view] || scenario.optimized;
   const viewPicks = picked.picks;
 
-  // Recompute North Star for the selected scenario view
-  const nsViewVal = economics.northStar(cells, sites, viewPicks, picked.totalCost, l.cityDailySwaps, l.R);
+  // v2-2: North Star using served-swaps metric
+  const nsViewVal = economics.northStarServed(cells, sites, viewPicks, picked.totalCost, l.R, l.cityDailySwaps, l.cyclesPerBatteryPerDay, l.batteries);
 
-  // Update recommended layer for the selected scenario
   if (map.isStyleLoaded()) {
     renderRecommendedLayer(viewPicks);
   }
@@ -1471,40 +1680,52 @@ function updateScenarioView(cells, sites, l, sc) {
   updateAhaExplain(scenario);
 }
 
-// updateAhaExplain: show aha comparison line between optimized and obvious.
-// Displays live-computed ratio (not hardcoded). HR-5 safe (reads stored coverageGain values).
+// updateAhaExplain: show served-swaps comparison across all three scenarios.
+// v2-2: primary metric is servedGained/$1k; v2-3: shows naive/competent/optimized spectrum.
+// Binary coverage ratio is kept as the secondary guardrail reference.
 function updateAhaExplain(scenario) {
   const el = document.getElementById('aha-explain');
   if (!el) return;
   const optG = scenario.optimized.coverageGain;
   const obvG = scenario.obvious.coverageGain;
+  // Secondary guardrail: binary coverage ratio (v1 spec literal, still checked)
   const ratio = obvG > 0 ? optG / obvG : (optG > 0 ? Infinity : 1);
   const ratioStr = isFinite(ratio) ? ratio.toFixed(2) + '×' : '—';
+  // v2-2: served swaps per dollar (primary metric)
+  const optSD = scenario.optimized.totalCost > 0 ? (scenario.optimized.servedGained / (scenario.optimized.totalCost / 1000)).toFixed(1) : '—';
+  const compSD = scenario.competent && scenario.competent.totalCost > 0 ? (scenario.competent.servedGained / (scenario.competent.totalCost / 1000)).toFixed(1) : '—';
+  const obvSD  = scenario.obvious.totalCost > 0 ? (scenario.obvious.servedGained / (scenario.obvious.totalCost / 1000)).toFixed(1) : '—';
   el.innerHTML =
-    'Optimized +' + (optG * 100).toFixed(1) + '% vs Obvious +' + (obvG * 100).toFixed(1) + '% coverage — optimized wins by ' + ratioStr + '.' +
-    '<br>Obvious clusters in the CBD and overlaps; optimized spaces sites ~1km apart for non-overlapping coverage.';
+    'Served sw/$1k — Naive: ' + obvSD + ' · Competent: ' + compSD + ' · Optimized: ' + optSD + '.' +
+    '<br>Coverage gain: Optimized +' + (optG * 100).toFixed(1) + '% vs Naive +' + (obvG * 100).toFixed(1) + '% (' + ratioStr + ').';
 }
 
 // updateScorecardPanel: render F-G2 scorecard — coverage now→after, capital, stations, blended payback, North Star.
-// HR-5: North Star from economics.northStar (portfolioCoverageGain, deduped). HR-4: all figures as ranges.
+// v2-2: North Star row now shows northStarServed band (recomputed at cityDailySwaps×0.8/×1.2, NOT ×result).
+// v2-2: Adds "Starved stations: N" row from capResult in phase3State.lastResult.
 function updateScorecardPanel(cells, sites, picks, totalCost, nsVal, l, sc) {
   const el = document.getElementById('scorecard-content');
   if (!el) return;
 
-  // Coverage now and after (deduped via coverageModel)
+  // Coverage now and after (deduped via coverageModel — binary secondary guardrail)
   const workNow = cells.map(c => Object.assign({}, c));
   const { coveragePct: nowPct } = coverageModel.computeCoverage(workNow, sites, l.R);
   const workAfter = cells.map(c => Object.assign({}, c));
   const { coveragePct: afterPct } = coverageModel.computeCoverage(workAfter, sites.concat(picks), l.R);
 
-  // North Star band (linear in cityDailySwaps — vary ±20%)
-  const nsLow  = isFinite(nsVal) ? (nsVal * 0.8).toFixed(1) : '—';
-  const nsHigh = isFinite(nsVal) ? (nsVal * 1.2).toFixed(1) : '—';
+  // v2-2: NS band must RECOMPUTE served at cityDailySwaps×0.8/×1.2 (sub-linear, not ×result).
+  // The v1 ×0.8/×1.2-on-result shortcut is invalid for served swaps because capacity is fixed.
+  const nsMid  = isFinite(nsVal) ? nsVal.toFixed(1) : '—';
+  const nsLow  = isFinite(nsVal) && totalCost > 0
+    ? economics.northStarServed(cells, sites, picks, totalCost, l.R, l.cityDailySwaps * 0.8, l.cyclesPerBatteryPerDay, l.batteries).toFixed(1)
+    : '—';
+  const nsHigh = isFinite(nsVal) && totalCost > 0
+    ? economics.northStarServed(cells, sites, picks, totalCost, l.R, l.cityDailySwaps * 1.2, l.cyclesPerBatteryPerDay, l.batteries).toFixed(1)
+    : '—';
 
-  // Blended payback: use portfolio demandShare (deduped coverage fraction as proxy for demand share).
+  // Blended payback: deduped coverage delta as proxy demand share.
   // ponytail: portfolio delta fraction used as blended demandShare; not per-site sum.
   // Ceiling: true blended payback would weight per-site bands by marginal demand share.
-  // Upgrade: sum per-site demand shares (still deduped via marginalValue prefix iteration).
   const deltaFraction = (afterPct - nowPct) / 100;
   const blendBand = economics.withRange(deltaFraction, l.captureFactor, l.cityDailySwaps, l.revenuePerSwap, sc);
   const pbLow  = isFinite(blendBand.paybackMonths.low)  ? blendBand.paybackMonths.low.toFixed(1)  : '—';
@@ -1514,6 +1735,10 @@ function updateScorecardPanel(cells, sites, picks, totalCost, nsVal, l, sc) {
     el.innerHTML = '<div style="color:#888">Budget too small for one site (min ' + formatDollar(sc) + ')</div>';
     return;
   }
+
+  // v2-2: starved count from last capacity result
+  const starvedCount = (phase3State.lastResult && phase3State.lastResult.capResult)
+    ? phase3State.lastResult.capResult.starvedCount : 0;
 
   // Phase 6: stash scorecard snapshot for ai-summary buildPayload (read-only, no recompute)
   const city = document.getElementById('city-select')
@@ -1531,8 +1756,9 @@ function updateScorecardPanel(cells, sites, picks, totalCost, nsVal, l, sc) {
     <div class="econ-row"><span class="econ-label">Coverage:</span><span class="econ-val">${nowPct.toFixed(1)}% → ${afterPct.toFixed(1)}%</span></div>
     <div class="econ-row"><span class="econ-label">Capital deployed:</span><span class="econ-val">${formatDollar(totalCost)}</span></div>
     <div class="econ-row"><span class="econ-label">Stations:</span><span class="econ-val">${picks.length}</span></div>
+    <div class="econ-row"><span class="econ-label">Starved stations:</span><span class="econ-val">${starvedCount}</span></div>
     <div class="econ-row"><span class="econ-label">Blended payback:</span><span class="econ-val">${pbHigh}–${pbLow} mo</span></div>
-    <div class="econ-row"><span class="econ-label">Avail. per $1k:</span><span class="econ-val">${nsLow}–${nsHigh} sw/day</span></div>
+    <div class="econ-row"><span class="econ-label">Avail. per $1k:</span><span class="econ-val">${nsLow}–${nsMid}–${nsHigh} sw/day</span></div>
   `;
 }
 
@@ -1626,7 +1852,8 @@ function updateCoveragePanel(coveragePct, stationsSource, mult) {
   panel.style.display = '';
   pctEl.textContent = coveragePct.toFixed(1) + '%';
   if (stationsSource === 'sample') {
-    badge.innerHTML = '<span class="badge-sample">sample data</span>';
+    // v2-4 F-B4: permanent "approximate / illustrative" badge whenever default network is shown
+    badge.innerHTML = '<span class="badge-sample">approximate / illustrative — not official Spiro data</span>';
   } else {
     badge.innerHTML = '<span class="badge-uploaded">uploaded stations</span>';
   }
@@ -1802,9 +2029,8 @@ const aiSummary = (() => {
     if (!res || !sc) return null;
 
     const scenario = res.scenario;
-    const picks = phase3State.scenarioView === 'obvious'
-      ? scenario.obvious.picks
-      : scenario.optimized.picks;
+    // v2-3: support 'optimized' | 'competent' | 'obvious'
+    const picks = (scenario[phase3State.scenarioView] || scenario.optimized).picks;
 
     // City label from select option text (displayed name, not value key)
     const selectEl = document.getElementById('city-select');
@@ -1988,7 +2214,7 @@ const uiControls = (() => {
         if (!phase3State.lastCells) return;
         const scenario = phase3State.lastResult && phase3State.lastResult.scenario;
         const picks = scenario
-          ? (phase3State.scenarioView === 'obvious' ? scenario.obvious.picks : scenario.optimized.picks)
+          ? (scenario[phase3State.scenarioView] || scenario.optimized).picks
           : [];
         const centroid = phase3State.lastCentroid || _lastCentroid || [36.817, -1.286];
         if (!viz3d.show(phase3State.lastCells, phase3State.lastSites, picks, centroid)) return; // globe unavailable — stay 2D
@@ -2008,9 +2234,8 @@ const uiControls = (() => {
     summaryBtn.addEventListener('click', () => {
       // Gate: no-op if no plan loaded
       if (!phase3State.lastResult || !phase3State.lastResult.scenario) return;
-      const picks = phase3State.scenarioView === 'obvious'
-        ? phase3State.lastResult.scenario.obvious.picks
-        : phase3State.lastResult.scenario.optimized.picks;
+      const scenario = phase3State.lastResult.scenario;
+      const picks = (scenario[phase3State.scenarioView] || scenario.optimized).picks;
       if (!picks || picks.length === 0) return;
       aiSummary.generate();
     });
@@ -2125,15 +2350,16 @@ const uiControls = (() => {
 
   // Lever number inputs: key → { elId, min, max, leverKey }
   const LEVER_CONFIG = [
-    { id: 'lever-stationCapex',   key: 'stationCapex',   min: 1000,  max: 500000 },
-    { id: 'lever-batteries',      key: 'batteries',      min: 1,     max: 200    },
-    { id: 'lever-batteryCapex',   key: 'batteryCapex',   min: 100,   max: 5000   },
-    { id: 'lever-revenuePerSwap', key: 'revenuePerSwap', min: 0.10,  max: 20     },
-    { id: 'lever-captureFactor',  key: 'captureFactor',  min: 0.01,  max: 1      },
-    { id: 'lever-cityDailySwaps', key: 'cityDailySwaps', min: 100,   max: 100000 },
-    { id: 'lever-R',              key: 'R',              min: 100,   max: 10000  },
-    { id: 'lever-lambda',         key: 'lambda',         min: 50,    max: 5000   },
-    { id: 'lever-alpha',          key: 'alpha',          min: 0,     max: 2      },
+    { id: 'lever-stationCapex',          key: 'stationCapex',          min: 1000,  max: 500000 },
+    { id: 'lever-batteries',             key: 'batteries',             min: 1,     max: 200    },
+    { id: 'lever-cyclesPerBatteryPerDay', key: 'cyclesPerBatteryPerDay', min: 2,     max: 6      }, // v2-1 F-A3
+    { id: 'lever-batteryCapex',          key: 'batteryCapex',          min: 100,   max: 5000   },
+    { id: 'lever-revenuePerSwap',        key: 'revenuePerSwap',        min: 0.10,  max: 20     },
+    { id: 'lever-captureFactor',         key: 'captureFactor',         min: 0.01,  max: 1      },
+    { id: 'lever-cityDailySwaps',        key: 'cityDailySwaps',        min: 100,   max: 100000 },
+    { id: 'lever-R',                     key: 'R',                     min: 100,   max: 10000  },
+    { id: 'lever-lambda',                key: 'lambda',                min: 50,    max: 5000   },
+    { id: 'lever-alpha',                 key: 'alpha',                 min: 0,     max: 2      },
   ];
 
   for (const cfg of LEVER_CONFIG) {
@@ -2143,6 +2369,9 @@ const uiControls = (() => {
       phase3State.levers[cfg.key] = clampLever(el.value, cfg.min, cfg.max);
       el.value = phase3State.levers[cfg.key]; // reflect clamped value back
       if (_lastResult && _lastBbox) runPhase3(_lastResult, _lastBbox, phase2State.currentSites);
+      // v2-5: re-render drawer live if open (static values only, no model call)
+      const drawer = document.getElementById('assumptions-drawer');
+      if (drawer && drawer.classList.contains('open')) renderAssumptionsDrawer();
     });
   }
 
@@ -2193,23 +2422,23 @@ const uiControls = (() => {
     });
   }
 
-  // Scenario toggle (Optimized | Obvious)
+  // v2-3: Scenario toggle cycles Optimized → Competent → Naive
   const scenToggle = document.getElementById('scenario-toggle');
   if (scenToggle) {
     scenToggle.addEventListener('click', () => {
-      phase3State.scenarioView = phase3State.scenarioView === 'optimized' ? 'obvious' : 'optimized';
-      const isObv = phase3State.scenarioView === 'obvious';
-      scenToggle.textContent = isObv ? 'View: Obvious' : 'View: Optimized';
-      scenToggle.classList.toggle('obvious-active', isObv);
-      // Re-render scorecard + cards from stored scenario data (no recompute)
+      const cycle = { optimized: 'competent', competent: 'obvious', obvious: 'optimized' };
+      phase3State.scenarioView = cycle[phase3State.scenarioView] || 'optimized';
+      const labels = { optimized: 'View: Optimized', competent: 'View: Competent', obvious: 'View: Naive' };
+      scenToggle.textContent = labels[phase3State.scenarioView] || 'View: Optimized';
+      scenToggle.classList.toggle('obvious-active', phase3State.scenarioView !== 'optimized');
       if (phase3State.lastResult && phase3State.lastCells && phase3State.lastSites) {
         const l = phase3State.levers;
         const sc = siteCapex(l);
         updateScenarioView(phase3State.lastCells, phase3State.lastSites, l, sc);
-        // Phase 5: re-sync globe picks to match new scenario view
+        // Phase 5: re-sync globe
         if (phase3State.viewMode === '3d' && viz3d.isAvailable()) {
           const scenario = phase3State.lastResult.scenario;
-          const viewPicks = phase3State.scenarioView === 'obvious' ? scenario.obvious.picks : scenario.optimized.picks;
+          const viewPicks = (scenario[phase3State.scenarioView] || scenario.optimized).picks;
           viz3d.show(phase3State.lastCells, phase3State.lastSites, viewPicks, phase3State.lastCentroid);
         }
       }
@@ -2234,8 +2463,7 @@ const uiControls = (() => {
         const l = phase3State.levers;
         const sc = siteCapex(l);
         const scenario = phase3State.lastResult.scenario;
-        const viewPicks = phase3State.scenarioView === 'obvious'
-          ? scenario.obvious.picks : scenario.optimized.picks;
+        const viewPicks = (scenario[phase3State.scenarioView] || scenario.optimized).picks;
         showManualDropPanel(pin, cells, phase3State.lastSites, viewPicks, l, sc);
       }
       return;
@@ -2258,6 +2486,95 @@ const uiControls = (() => {
   });
 
   return {};
+})();
+
+
+// ─── Phase v2-5: Assumptions & Data drawer ──────────────────────────────────
+// renderAssumptionsDrawer: pure DOM from phase3State.levers. STATIC/DERIVED ONLY — no model calls, no fetch.
+// ponytail: all proxy/why/real-data/impact text is static; only the lever VALUES are read live.
+// Ceiling: impact tags are hand-coded, not computed; upgrade = compute sensitivity via lever perturbation.
+function renderAssumptionsDrawer() {
+  const el = document.getElementById('drawer-body');
+  if (!el) return;
+  const l = phase3State.levers;
+
+  // Format helpers for display only
+  const fmtN = (v, d) => (typeof v === 'number' && isFinite(v)) ? v.toFixed(d) : '—';
+  const fmtK = (v) => (typeof v === 'number' && isFinite(v)) ? '$' + Math.round(v).toLocaleString() : '—';
+
+  const rows = [
+    { name: 'City daily swaps',    value: fmtN(l.cityDailySwaps, 0),         proxy: 'Public transport & marketplace density (OSM)', why: 'Concentrations of transit and commerce drive boda rider trips', real: 'Timestamped swap-event logs per station', impact: 'high' },
+    { name: 'Cycles/battery/day',  value: fmtN(l.cyclesPerBatteryPerDay, 1), proxy: 'Industry rule-of-thumb (3–4 cycles)',           why: 'Each battery serves 2–6 rides/day depending on use pattern', real: 'Actual swap-event logs (SoC telemetry → v3)', impact: 'high' },
+    { name: 'Service radius R',    value: fmtN(l.R / 1000, 2) + ' km',      proxy: 'Walking/riding distance to swap point',          why: 'Riders won\'t travel far out of route to swap a battery',     real: 'Rider GPS traces to nearest swap event',         impact: 'med'  },
+    { name: 'Revenue/swap',        value: '$' + fmtN(l.revenuePerSwap, 2),  proxy: 'Typical EV platform pricing',                   why: 'Determines payback period sensitivity',                      real: 'Spiro pricing data per market segment',          impact: 'med'  },
+    { name: 'Capture factor',      value: fmtN(l.captureFactor, 2),         proxy: 'Fraction of local demand Spiro captures',        why: 'Not all nearby riders use Spiro; market share assumed',       real: 'Station-level swap counts vs area trips',        impact: 'med'  },
+    { name: 'Batteries/station',   value: fmtN(l.batteries, 0),             proxy: 'Typical station configuration',                 why: 'Determines capacity per station (starved if load > capacity)', real: 'Real station configs from Spiro ops',           impact: 'med'  },
+    { name: 'Demand decay λ',      value: fmtN(l.lambda, 0) + ' m',         proxy: 'Exponential decay from amenity/road density',   why: 'Amenity influence weakens with distance',                    real: 'Calibrated from swap heatmap vs POI distance',  impact: 'low'  },
+    { name: 'Road density α',      value: fmtN(l.alpha, 2),                 proxy: 'Weight of road length vs POI density',           why: 'Corridors increase boda rider presence',                     real: 'Actual traffic counts per corridor',             impact: 'low'  },
+    { name: 'Station capex',       value: fmtK(l.stationCapex),             proxy: 'Equipment + installation estimate',             why: 'Sets the capital efficiency floor',                          real: 'Spiro procurement + install actuals',            impact: 'low'  },
+    { name: 'Battery capex',       value: fmtK(l.batteryCapex),             proxy: 'Li-ion pack cost estimate',                     why: 'Drives site capex + payback period',                         real: 'Spiro battery unit economics',                  impact: 'low'  },
+  ];
+
+  const impactTag = (t) => `<span class="impact-${t === 'high' ? 'high' : t === 'med' ? 'med' : 'low'}">${t.toUpperCase()}</span>`;
+
+  const tableRows = rows.map(r => `
+    <tr>
+      <td>${r.name}<br><em style="font-weight:400;color:#555">${r.value}</em></td>
+      <td style="color:#555">${r.proxy}</td>
+      <td style="color:#555">${r.why}</td>
+      <td style="color:#555">${r.real}</td>
+      <td>${impactTag(r.impact)}</td>
+    </tr>`).join('');
+
+  el.innerHTML = `
+    <div class="drawer-framing">
+      Everything here runs on free public data and editable assumptions. It demonstrates the mechanism;
+      plug in Spiro's swap logs and it becomes exact.
+    </div>
+    <table class="drawer-table">
+      <thead>
+        <tr>
+          <th>Assumption / value</th>
+          <th>Current proxy</th>
+          <th>Why it works</th>
+          <th>Real data needed</th>
+          <th>Impact</th>
+        </tr>
+      </thead>
+      <tbody>${tableRows}</tbody>
+    </table>
+    <div class="drawer-wish-list">
+      <h5>Data we'd ask Spiro for</h5>
+      <ol>
+        <li>Swap-event logs (timestamped per station) — "plug your swap logs here"</li>
+        <li>Real station configs / battery counts per site</li>
+        <li>Aggregate daily swap volume by city</li>
+        <li>SoC / peak telemetry → v3 real-time stockout model</li>
+      </ol>
+    </div>`;
+}
+
+// Drawer open/close handlers
+(function () {
+  const pill    = document.getElementById('assumptions-pill');
+  const overlay = document.getElementById('drawer-overlay');
+  const drawer  = document.getElementById('assumptions-drawer');
+  const closeBtn = document.getElementById('drawer-close');
+
+  function openDrawer() {
+    renderAssumptionsDrawer();
+    drawer.classList.add('open');
+    overlay.style.display = 'block';
+  }
+  function closeDrawer() {
+    drawer.classList.remove('open');
+    overlay.style.display = 'none';
+  }
+
+  if (pill)     pill.addEventListener('click', openDrawer);
+  if (closeBtn) closeBtn.addEventListener('click', closeDrawer);
+  if (overlay)  overlay.addEventListener('click', closeDrawer);
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') closeDrawer(); });
 })();
 
 

@@ -1,64 +1,50 @@
-# Reviewer — Phase 6: ai-summary-and-deploy (FINAL phase)
+# SpiroPulse v2 — Reviewer verdict (capacity-aware allocation delta)
 
-Branch base 7c3f722. Reviewed api/summary.js, index.html diff, .gitignore, test_phase6.js, scope-guard diffs in test_phase1-5.js, spec.md, changes.md, test-results.md, journal. node is NOT on the read-only allowlist so the suite was not re-run here; counts 647/0 are from the tester run, content of new/edited tests verified directly.
+Read: spec.md, changes.md, test-results.md, journal (RUN START v2-capacity-aware-allocation).
+Code inspected against base `7c3f722` — NOTE: the v2 implementation (index.html, sample-stations.csv, dump.md) lives in the **uncommitted working tree** on branch `ship/20260626-140312-...`; HEAD commit `40cc439` only committed the test files. Diffs below are working-tree vs base.
 
-## Hard rules — pass/fail with evidence
+## Hard-rule checklist (pass/fail with evidence)
 
-### 1. Keyless core — PASS
-- aiSummary is strictly additive. generate() (index.html ~1860) wraps fetch to /api/summary in try/catch; on network error, non-200, fallback:true, or missing executiveSummary it renders ruleBasedSummary(payload) labeled rule-based (no AI key). No proxy -> fetch throws -> fallback fires. Never blanks.
-- No public API gained a key. globe.gl, MapLibre, Overpass, Open-Meteo, Nominatim untouched.
-- api/summary.js with no process.env.ANTHROPIC_API_KEY returns 200 fallback:true (lines 87-90), not an error.
+1. **Keyless core** — PASS. POI snapping reuses already-fetched `opts.pois`, filtered to `amenity=fuel`/`shop=supermarket` only (index.html:757-759); no new fetch in `generateCandidates` (754-793). Drawer `renderAssumptionsDrawer` is pure DOM (2498-2557), zero network. No new API/key introduced.
 
-### 2. KEY NEVER ON CLIENT (highest priority) — PASS
-- Grep of index.html for ANTHROPIC_API_KEY, x-api-key, api.anthropic.com, sk-ant returns ZERO matches.
-- Key lives only in api/summary.js as process.env.ANTHROPIC_API_KEY (lines 87, 99); x-api-key header (99) and the Anthropic v1/messages endpoint (96) are server-side only.
-- Browser only calls fetch to /api/summary with content-type application/json and the structured payload, no auth header (index.html ~1865-1870).
-- No .env committed: .gitignore has .env, .env.local, .vercel; git diff stat shows no .env added.
-- Re-homed into RUNNING tests, not deleted: test_phase5.js section 8 asserts index.html lacks ANTHROPIC_API_KEY, x-api-key, api.anthropic.com (3 live asserts). test_phase6.js sections 1 and 11 enforce the same. test_phase4.js KEEPS its ANTHROPIC_API_KEY absent assert. These are active assert calls, not comments.
+2. **Key never on client** — PASS. grep of `index.html` for `ANTHROPIC_API_KEY` / `x-api-key` / `api.anthropic.com` / `sk-ant` returns zero matches (exit 1).
 
-### 3. Never dead-end — PASS
-- Missing key, non-200 (115-119), fetch throw (109-113), non-JSON response (121-127), no text block (130-136), model text not JSON (139-147), missing fields (149-152) all return fallback:true. Never 500 to client; never leaks key or upstream body.
-- Client on fallback:true OR non-200 OR fetch throw renders ruleBasedSummary (index.html ~1872-1879).
-- ruleBasedSummary is pure and total: null -> No plan loaded; numerics use isFinite guard; sites loop guards Array.isArray; no throw on NaN/Infinity/empty/missing. Verified by test_phase6 section 12 (brace-balanced live extraction on null/empty/NaN/Infinity, no literal NaN in output) and the live require plus mock-fetch proxy contract in section 13 (all 5 scenarios 200, never 500, never leak).
+3. **Never dead-end** — PASS. `computeCapacity` sumDemand<=0 path zeros every cell, returns stations with no NaN (671-674); no-sites path returns empty stations + totalAbsDemand=cds (679-682); `stationCapacity` falls back to defaultBatteries when `site.batteries` missing/invalid (655). Map starved flag defaults `false` when no capacity array (1494). North Star endpoints guarded by `isFinite(nsVal) && totalCost>0` (1398-1404, 1718-1724).
 
-### 4. Economics ranges and assumptions banner UNTOUCHED — PASS
-- Diff touches no economics code. The aiSummary IIFE (index.html ~1787-1932) calls none of economics.northStar, coverageModel, optimizer, demandModel, withRange (all such calls live only in pre-existing code at lines 675-1652, outside the IIFE).
-- buildPayload reads phase3State.lastScorecard, lastResult, scenarioView only; never recomputes. Does not write lastResult, lastCells, lastSites (those live only in runPhase3 at 1148-1162). Verified by test_phase6 section 15.
+4. **Economics are ranges** — PASS. North Star band RECOMPUTES `northStarServed` at `cityDailySwaps*0.8` and `*1.2` (1400/1403 panel, 1720/1723 scorecard), NOT the invalid v1 x-result shortcut — verified in source, commented at 1397/1716. Per-site `withRange` bands unchanged (1395). Permanent "assumptions — edit me" banner intact.
 
-### 5. Deduped swap accounting UNTOUCHED — PASS
-- No swap/coverage/North Star recompute in new code. North Star read from scorecard stash (sc.nsLow), produced by pre-existing economics.northStar dedup path (1160/1489). test_phase3/4 dedup and cap assertions still present (section 16).
+5. **Swap accounting deduped** — PASS. `northStarServed` -> `servedSwapsGained` = `servedSwaps(existing+picks) - servedSwaps(existing)` (831-835), a single portfolio computeCapacity delta with nearest-only assignment, never a sum of per-site swaps. `servedSwaps` is bounded by sum of absDemand = cityDailySwaps (per-cell servedSwaps = absDemand*min(1,cap/load), 706-716).
 
-### 6. No invented numbers — PASS
-- New state limited to phase3State.lastScorecard (read-only snapshot, stashed in updateScorecardPanel only on picks>0, ~1518) plus the summary panel DOM. validate/clamp in api/summary.js is required trust-boundary input validation, not invented state. No new field or default beyond these.
+6. **No invented numbers** — PASS. Only new lever is `cyclesPerBatteryPerDay` (3.5, range 2-6), transcribed into dump.md §2b/F-A3 (working-tree dump.md edit is the source-of-truth update the run requested, not code creep). The 38 CSV rows are badged "approximate / illustrative — not official Spiro data" (1856) whenever the default network shows.
 
-### 7. Attribution ships — PASS
-- All 4 strings render statically: #globe-attribution and #map-attribution carry the OpenFreeMap / OpenMapTiles / OpenStreetMap contributors line (171, 175); #globe-weather and #weather-credit carry Weather by Open-Meteo (172, 174). Not duplicated. test_phase6 section 17 re-checks all 4.
+7. **Attribution ships** — PASS. `Map © OpenFreeMap, © OpenMapTiles · Data © OpenStreetMap contributors` + `Weather by Open-Meteo` present for both globe (196-197) and 2D static (199-200).
 
-## ROADMAP acceptance criteria (116-120)
-- AC116 Executive summary one-paragraph — PASS. buildPrompt instructs strict JSON executiveSummary plus perSiteRationale; ruleBasedSummary emits a one-paragraph template, rendered in #ai-summary-panel.
-- AC117 Per-site rationale — PASS. perSiteRationale keyed by rank, rendered as per-site lines in renderPanel.
-- AC118 Rule-based fallback keeps app fully functional with no key — PASS. See hard rules 1 and 3.
-- AC119 Key server-side only, browser calls /api/summary with no key, payload validated/clamped — PASS. See hard rule 2; validatePayload whitelists and clamps (city max 60 ctrl-stripped, coverage 0..1, stations int 0..500, capital/northStar 0..1e9, payback 0..600, sites capped 30). Arbitrary fields dropped; labels ctrl-stripped before the prompt.
-- AC120 Attribution block shipped — PASS. See hard rule 7.
-- AC121 Deployed at public Vercel URL — DEFERRED-TO-ABHINAV by explicit spec decision (line 19). Not a fail. Code is deploy-ready: module.exports default handler at api/summary.js auto-routes to /api/summary on Vercel and reads process.env.ANTHROPIC_API_KEY; client already targets /api/summary.
+8. **Honesty (v2)** — PASS. Starvation is `load > capacity` computed purely from editable levers (703); no telemetry/observed/peak data anywhere. Drawer wish-list surfaces the F-T1 "plug your swap logs here" hook (2551) and keeps real-time/SoC/peak as v3 (2554). No fabricated calibration.
 
-## Scope-guard edits — correct
-- test_phase1.js: api/summary removed from PHASE5_INDICATORS (a live-iterated array; the coder correctly found it was NOT dead, unlike the spec assumption; removal is legitimate now that /api/summary is in index.html). The separate dead FORBIDDEN array left untouched.
-- test_phase2.js PHASE5_FORBIDDEN: api/summary removed; revenueRange and swapRange KEPT.
-- test_phase3.js PHASE5_FORBIDDEN: api/summary removed (now empty), ponytail-commented.
-- test_phase4.js: api/summary absent-check removed; ANTHROPIC_API_KEY absent-check KEPT; revenueRange and swapRange KEPT.
-- test_phase5.js: key-never-on-client re-homed as 3 index.html-only asserts; ai-summary and api-summary absent checks removed; revenueRange and swapRange KEPT; viz3d block-extraction boundary updated to end at const aiSummary so the new IIFE fetch does not falsely trip the no-refetch guard; section 18 verification strings updated to match. Correct and necessary.
-- No scope creep: no streaming, retry, caching, multi-model, or extra endpoints. Only api/summary.js plus one aiSummary IIFE.
+9. **Scope = exactly five features** — PASS (one minor note, item below). Only F-D3/F-E5/F-E6/F-B4/F-T1 present; drawer is static/derived (no model calls, no fetch). No out-of-scope feature added.
 
-## Test quality
-Tests exercise the risky paths, not just string presence: key-never-on-client via 3 greps in two suites; proxy fallback contract via live require of api/summary.js plus mock global.fetch across GET-405, missing-key, network-throw, 429, non-JSON, each asserting 200 and no leaked body; ruleBasedSummary totality via brace-balanced live extraction on null/empty/NaN/Infinity; clamp/strip via live extraction (Infinity to min, ctrl-char strip, sites cap 30); no-recompute/no-mutation on the IIFE slice.
+10. **Pure models** — PASS. coverageModel (651-727), optimizer (730-951), economics (954-1024) contain no DOM/fetch. `servedSwaps` operates on a work-copy so `computeCapacity` never mutates the caller (818). Lever changes re-run `runPhase3` on cached cells — no refetch (1340-1377).
+
+11. **Tests** — PASS (relied on tester 847/0 + verified test content; reviewer cannot run node under the read-only allowlist). Deliberate v1->v2 assertion updates are commented, not silently weakened: test_phase3 ponytail string (no-snap -> snap-restricted); test_phase4 §6 and §15 carry BEFORE/AFTER/reason blocks (302-306, 556-560) moving the aha basis from coverage-1.15x to served/$1k with coverage retained as secondary. New test_phase7-11 committed in 40cc439.
+
+## Judgment call 1 — "optimized beats both baselines" tie risk
+The tester's served/$ assertion was satisfied only as `>=` (a TIE) because the fixture used a UNIFORM-demand coarse grid where every station is capacity-saturated, so placement cannot move the served total. This is **not a code defect**. `marginalServed` (824-828) = served(sites+cand) - served(sites) over `computeCapacity`'s nearest-only `min(1,cap/load)` allocation; on a NON-uniform surface it structurally captures both (a) newly-served demand and (b) decongestion of a starved neighbour, while `competent` only raw-demand-ranks with spacing and `naive` ignores spacing. The real app feeds the non-uniform OSM demand surface (computeDemand), not a uniform fixture, so the optimizer is structurally capable of a genuine win. The `>=` assertion is honest (it does not fake a win). **Route to product-qa:** verify the headline "optimized beats both" on the REAL default Nairobi load; if it only ties there, that is a demo/data-tuning matter (battery distribution / demand surface), still not a code block. No code change required for this item.
+
+## Judgment call 2 — orchestrator-reconstructed changes.md
+Verified accurate against the actual code. Line citations in changes.md match (stationCapacity 654, computeCapacity 663, servedSwaps/marginalServed/servedSwapsGained 815-835, northStarServed 1017, NS band recompute 1400/1403/1720/1723, scenarioCompare {optimized,obvious,competent} 943-947, generateCandidates snap 754-793, renderAssumptionsDrawer 2498). No discrepancy between the reconstructed handoff and the implementation.
+
+## Required change (minor correctness — F-E6 third scenario not fully wired)
+The primary map + scorecard + aha panel correctly read `scenario[scenarioView]` for all three states. But three SECONDARY action paths still use a binary `scenarioView === 'obvious' ? obvious : optimized` ternary and silently fall back to **optimized** when the user is viewing **Competent**:
+- index.html:2217 — 2D->3D view-toggle initial picks (the 3D re-sync at 2442 is correct, so the two paths disagree).
+- index.html:2237-2239 — AI Summary button picks.
+- index.html:2467-2468 — manual-drop panel comparison picks.
+Fix: replace each with `(scenario[phase3State.scenarioView] || scenario.optimized).picks` so the Competent view is coherent across every action. Degrades to a valid scenario today (no crash, no NaN, no dead-end), hence not a BLOCK — but it is wrong behavior versus the F-E6 "naive -> competent -> optimized" spectrum and is a cheap, precise fix.
 
 ## Non-blocking observations
-1. buildPayload sends per-site payback = blended value and incCoverage = 0 for every site (~1820-1827), with honest inline comments. Disclosed simplification, not fabrication. Acceptable for v1.
-2. buildPayload swaps pbLow and pbHigh deliberately to present an ascending range, addressing the prior-phase QA note on payback ordering. Reads odd but is correct and commented.
-3. ai-summary panel right offset may crowd other right-side overlays on narrow viewports. Cosmetic, untested visually.
+- Working tree is uncommitted: index.html, sample-stations.csv, dump.md are not in HEAD (only test files were committed in 40cc439). Ensure the implementation is committed before any merge.
+- Blended-payback row still renders worst-to-best `pbHigh-pbLow` (1760) — pre-existing cosmetic, carried from v1, untouched.
 
 ## Verdict rationale
-All 7 hard rules PASS with cited evidence. The highest-priority rule (key never on client) is verified zero-occurrence in index.html and re-homed into two running test suites. All 5 implementable ACs PASS; AC121 is an explicit deferral and the code is deploy-ready. Scope-guard edits are surgical and the revenueRange/swapRange guards preserved. No scope creep. No security, correctness, or data-integrity issue found.
+All 11 hard rules PASS. The tie is a QA-verification item, not a code defect. The only code issue is the three Competent-view secondary-path ternaries — minor wrong behavior with an exact, one-line-each fix. Fix those three lines and this ships.
 
-VERDICT: SHIP
+VERDICT: NEEDS WORK

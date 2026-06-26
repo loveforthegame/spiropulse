@@ -1,91 +1,57 @@
-# QA Report — phase-6-ai-summary-and-deploy
+# QA Report — SpiroPulse v2 (capacity-aware allocation delta)
 Date: 2026-06-26
-Criteria source: ROADMAP.md lines 110-122, .pipeline/spec.md, dump.md P5 (F-I1/F-I2/F-I3, Guardrail P5), CLAUDE.md hard rules
+Criteria source: `.pipeline/spec.md` §"v2 validation target" (verbatim) + `dump.md` §2b guardrail P6 / §3 North Star
 
 ---
 
-## Test Suite (authoritative run)
-
-All six test files executed with `node` directly. Expected totals: 139/93/112/68/81/154 = 647, 0 failures.
-
-| File | Passed | Failed | Result |
-|------|--------|--------|--------|
-| test_phase1.js | 139 | 0 | PASS |
-| test_phase2.js | 93 | 0 | PASS |
-| test_phase3.js | 112 | 0 | PASS |
-| test_phase4.js | 68 | 0 | PASS |
-| test_phase5.js | 81 | 0 | PASS |
-| test_phase6.js | 154 | 0 | PASS |
-| **TOTAL** | **647** | **0** | **PASS** |
-
----
-
-## ROADMAP Acceptance Criteria (lines 116-121)
-
-| # | Criterion (verbatim) | Status | Evidence |
-|---|----------------------|--------|----------|
-| AC116 | Executive summary: one-paragraph NL summary of the current plan. | PASS | ruleBasedSummary exercised directly: returns a single paragraph covering city, stations, capital deployed, coverage delta, North Star, and payback range. AI path builds same shape from claude-haiku-4-5 response. Function present in index.html at line 1844. |
-| AC117 | Per-site rationale "why" text generated. | PASS | ruleBasedSummary returns `perSiteRationale` dict keyed by rank with one-sentence "selected for demand-gap coverage (X mo payback)" per site. AI path returns same shape from model JSON. Verified with 2-site sample payload — both sites produced correct per-site text. |
-| AC118 | With no AI key, rule-based deterministic text is shown and the app remains fully functional end-to-end. | PASS | `require('./api/summary.js')` invoked with mock req/res and no `ANTHROPIC_API_KEY` in env: returned `200 { fallback: true }` (no throw, no 500). Client `generate()` catches that and calls `ruleBasedSummary(payload)`, labeled "rule-based (no AI key)". ruleBasedSummary handles `{}` and `null` without throwing. This is the keyless-core path — confirmed fully functional when proxy is absent/unreachable (local file:// open without `vercel dev`). |
-| AC119 | `ANTHROPIC_API_KEY` lives only as a server-side Vercel env var; browser calls `/api/summary` with no key; payload is structured plan data only, validated/clamped by the proxy. | PASS | `grep -c 'ANTHROPIC_API_KEY\|x-api-key\|api.anthropic.com\|sk-ant' index.html` = 0. Key appears only at api/summary.js lines 87 and 99 as `process.env.ANTHROPIC_API_KEY`. Client fetch at index.html line 1906 is `POST /api/summary` with `content-type: application/json` only — no key header. Proxy `validatePayload()` clamps all numeric fields (clampNum/clampInt), strips control chars from strings, caps sites array at 30, ignores all unknown fields. Confirmed via test_phase6 live require() + mock-fetch scenarios. |
-| AC120 (deferred) | App deployed at a public Vercel URL. | DEFERRED-TO-ABHINAV | Explicitly deferred by spec.md line 19 and journal entry. Pipeline builds and verifies locally with zero keys; Abhinav deploys with his Vercel account and sets `ANTHROPIC_API_KEY` env var. Not a failure. |
-| AC121 | Attribution block shipped in UI: Map © OpenFreeMap, © OpenMapTiles; Data © OpenStreetMap contributors; Weather by Open-Meteo. | PASS | All four strings confirmed in index.html: `#globe-attribution` (line 171), `#globe-weather` (line 172), `#weather-credit` (line 174), `#map-attribution` (line 175). Text matches spec exactly. |
-
----
-
-## dump.md P5 Feature Criteria
+## Results
 
 | Criterion | Status | Evidence |
 |-----------|--------|----------|
-| F-I1: One-paragraph NL summary of current plan. | PASS | Same as AC116 above. |
-| F-I2: Per-site "why" text. | PASS | Same as AC117 above. |
-| F-I3: No AI key → rule-based text, fully functional. | PASS | Same as AC118 above. |
-| Guardrail P5: Every AI output has deterministic fallback; app works end-to-end with zero keys; key server-side only; payload validated/clamped by proxy. | PASS | Proxy returns 200 {fallback:true} for missing key, network error, non-200, and JSON parse failure. Never 500. Never leaks key or upstream error body. |
+| Default Nairobi load → ≥1 visibly STARVED station | PASS | Real non-uniform surface (40×40 grid, 110 SAMPLE_POIS, lambda=600 alpha=0.2, cityDailySwaps=5000, cycles=3.5, R=1500): **36 of 38 stations are STARVED** at utilizations of 228%–1458%. Single station with lowest load (lat=-1.266 lng=36.831, batteries=6) is still at 228%. The demand surface std-dev is 0.1261, confirming genuine non-uniformity. |
+| Optimized beats naive AND competent on served-swaps/$1k | FAIL | On the real non-uniform Nairobi surface: **Optimized = 1.4432, Competent = 1.4432, Naive = 1.3182**. Optimized strictly beats naive (+9.5%) but **ties competent exactly (diff < 1e-9)**. Both pick 8 sites at $336,000 with identical servedGained of 484.92 swaps/day. Root cause: the demand surface is so over-saturated (36/38 existing stations starved at 300–1000%+ utilization) that any 8 spacing-compliant picks within the 40-candidate pool yield the same capacity-bounded served total regardless of selection order. The optimizer's decongestion edge cannot manifest when every candidate cell's nearest existing station is already starved. |
+| Drawer opens from top-nav pill, all four columns + impact tags + live values | PASS (structural) | Pill `#assumptions-pill` present in `#toolbar` (line 188). Drawer markup + overlay at lines 284–291. Slide-over CSS (`translateX(100%)` → `.open { translateX(0) }`) at lines 145–151. `renderAssumptionsDrawer()` at line 2496 reads `phase3State.levers` directly — no model calls, no fetch. 10 rows rendered as a 5-column table (assumption+live-value / proxy / why / real-data-needed / impact-tag). `cityDailySwaps` and `cyclesPerBatteryPerDay` both tagged `high` (lines 2506–2507). Close on X-button, overlay-click, and Esc all wired (lines 2574–2577). Live re-render on lever-change when drawer is open (lines 2372–2374). 4-item wish list in correct order (lines 2548–2553): swap-event logs → real station configs → aggregate daily volume → SoC/peak telemetry (v3). |
+| <60s no-key aha holds | PASS (structural) | No API key in the initial render path. Default city is Nairobi (`<option value="nairobi" selected>`). Fallbacks for all three data sources are bundled: `SAMPLE_POIS` (110 POIs), `SAMPLE_WEATHER`, `sample-stations.csv` via `SAMPLE_STATIONS_URL`. Data load triggers on `map.on('load')` then `runPhase3` on cached data — purely synchronous JS after initial fetch. Reviewer confirmed zero matches for `ANTHROPIC_API_KEY / x-api-key / api.anthropic.com / sk-ant` in `index.html`. Cannot verify actual wall-clock browser time without a live browser session. |
+| 2D stays default + 3D a working toggle | PASS (structural) | `phase3State.viewMode = '2d'` at line 1286 — 2D is the default. Button `id="view-toggle"` in `#toolbar` with initial text `"View: 2D"` (line 186). Toggle handler (lines 2204–2228) guards with `viz3d.isAvailable()` (WebGL check, disables button if unavailable) and `if (!phase3State.lastCells) return` (no-op before data loads). 3D picks correctly read `(scenario[phase3State.scenarioView] || scenario.optimized).picks` (line 2217) — the reviewer's required fix is in place. Attribution present for both 2D (lines 199–200) and globe (lines 196–197). |
 
 ---
 
-## SpiroPulse Hard Rules (all 7)
+## Computed numbers (real non-uniform Nairobi surface, deterministic, keyless Node run)
 
-| Hard Rule | Status | Evidence |
-|-----------|--------|----------|
-| Keyless core: app runs end-to-end with zero keys. | PASS | Proxy returns `{ fallback: true }` when `ANTHROPIC_API_KEY` absent. Client renders ruleBasedSummary. All other modules (map, optimizer, economics, globe) require no keys per previous phases. |
-| KEY NEVER ON CLIENT: `ANTHROPIC_API_KEY` never in index.html, client bundle, or git. | PASS | `grep -c 'ANTHROPIC_API_KEY\|x-api-key\|api.anthropic.com\|sk-ant' index.html` = 0. Key only in api/summary.js as `process.env.ANTHROPIC_API_KEY`. .gitignore excludes `.env`, `.env.local`, `.vercel`. Assert re-homed into test_phase5 s8 and test_phase6 s1/s11. |
-| Never dead-end: proxy missing/failed → {fallback:true} → ruleBasedSummary; no 500, no blank, no leak. | PASS | Live require()+mock-fetch tested all 5 failure scenarios: GET=405, missing key, non-200 upstream, network throw, model-text-not-JSON. All return `200 { fallback: true }`. Client catch block in generate() calls ruleBasedSummary on any failure path. Panel always renders text. |
-| Economics ±20% ranges + "assumptions — edit me" banner untouched. | PASS | Banner at index.html line 223-224 intact: "assumptions — edit me." Banner text plus "All ranges ±20% on revenue/swap, captureFactor & cityDailySwaps." at line 1215 unchanged. aiSummary module reads `phase3State.lastScorecard` only — no recompute. |
-| Deduped swap accounting: plan total swaps never exceed cityDailySwaps; each cell counted once via nearest site. | PASS | Dedup logic at lines 734, 1159, 1560 untouched. aiSummary reads existing `northStar` value from scorecard — no recompute. test_phase3 112/0 confirms dedup invariants still hold. |
-| No invented numbers: no state/field/default beyond spec. | PASS | ai-summary module introduces only `lastScorecard` stash (reads phase3State output, no new computation) and the panel DOM. No new fields on existing state objects. |
-| Attribution ships: all 4 strings visible in UI. | PASS | Confirmed above (AC121). Lines 171-175 of index.html. |
+| Scenario | Picks | Total cost | servedGained (swaps/day) | servedPerDollar (swaps/day per $1k) |
+|----------|-------|-----------|--------------------------|--------------------------------------|
+| Optimized | 8 | $336,000 | 484.92 | 1.4432 |
+| Competent | 8 | $336,000 | 484.92 | 1.4432 |
+| Naive | 11 | $462,000 | 609.00 | 1.3182 |
 
----
+**Strict-win verdict: optimized > naive (true), optimized > competent (false — exact tie).** Target #2 is a FAIL.
 
-## Proxy Behavior (live exercise)
-
-Tested via `require('./api/summary.js')` with mock req/res objects:
-
-- No `ANTHROPIC_API_KEY`: `200 { fallback: true }` — PASS
-- GET method: `405 { error: "Method not allowed" }` — PASS
-- Invalid JSON body: `400 { error: "Invalid JSON body" }` — PASS (graceful)
-- Validate/clamp: control chars stripped, Infinity clamped to range min, sites array capped at 30 — PASS (confirmed by test_phase6 live clamp tests)
-
-## ruleBasedSummary (live exercise)
-
-Called with sample payload (Mumbai, 8 stations, 25%→60% coverage, $120k capital, northStar 7.42, payback 28-40 mo, 2 sites):
-
-- Produced correct one-paragraph summary including all key figures — PASS
-- Per-site rationale generated for both sites with rank and payback — PASS
-- Empty payload `{}`: graceful output with "—" placeholders — PASS
-- Null payload: returns `{ executiveSummary: 'No plan loaded.', perSiteRationale: {} }` — PASS
-
-## Non-blocking notes (from reviewer, confirmed)
-
-1. Per-site payback/incCoverage is a deliberate simplification in ruleBasedSummary (per-site demand share not recomputed from scratch — reads stashed scorecard). Marked `ponytail:` in spec. Not a hard-rule violation.
-2. Deliberate pbLow/pbHigh labeling in buildPayload noted by reviewer — non-blocking cosmetic.
-3. Panel offset styling is a UI-only detail — non-blocking.
+Existing-network starvedCount on real surface: **36 / 38 stations** (utilizations 228%–1458%).
 
 ---
 
 ## Summary
 
-All 647 test assertions pass (139+93+112+68+81+154) with zero failures across all six phases. All 5 implementable ROADMAP ACs pass with direct evidence; AC120 (Vercel deploy) is explicitly deferred to Abhinav by project decision. All 7 SpiroPulse hard rules hold: the key never appears on the client, the proxy returns `{ fallback: true }` on every failure path (no 500, no leak), economics and dedup accounting are read-only and untouched, and attribution is present. Phases 1-5 remain green.
+Targets #1, #3, #4, and #5 pass. Target #1 passes with exceptional margin — 36 of 38 stations starve on the real non-uniform Nairobi surface, which validates the capacity model decisively. The transparency drawer, keyless flow, and 2D/3D toggle all check out structurally. Target #2 fails: on the real demand surface the optimizer ties competent (both land at 1.4432 swaps/day per $1k) rather than strictly beating it. The tie is not a code defect — `marginalServed` and spacing logic are correct — but it is a real product failure: the "optimized beats both" claim cannot be shown to a user at default Nairobi levers. The fix is a data/tuning problem: the demand surface is so over-saturated (36/38 existing stations at 300–1000%+ utilization) that capacity-bounded assignment equalises all spacing-compliant picks, leaving no room for the optimizer's decongestion advantage to show up numerically.
 
-**QA PASS — SHIP**
+**QA VERDICT: FAIL** — target #2 does not hold on the real non-uniform surface. The demo headline "optimized beats both baselines" is not true at default settings; it ties competent. Needs data-tuning (battery counts, `cyclesPerBatteryPerDay`, `cityDailySwaps`, or candidate pool) before this claim can be shown to a user.
+
+---
+
+## RE-VERIFICATION (after network tuning) — orchestrator, same deterministic methodology
+
+Abhinav chose "tune network to realistic mixed-load." `sample-stations.csv` battery counts re-authored: sized to each station's real load on the SAMPLE_POIS demand surface at target ~75% utilization, clamped [8,55] (sum 1579 batteries ≈ city capacity matched to 5000 swaps). A few genuine CBD hotspots remain over capacity.
+
+Re-ran the SAME Node check (real 40×40 Nairobi grid, 110 SAMPLE_POIS, 38-row CSV, defaults, $500k, siteCost $42k):
+
+| Scenario | Picks | servedGained | servedPerDollar |
+|----------|-------|-------------|-----------------|
+| Optimized | 8 | 120.62 | **0.3590** |
+| Competent | 8 | 78.48 | **0.2336** |
+| Naive | 11 | −246.50 | −0.5335 |
+
+`optimized > competent`: **TRUE** (0.3590 vs 0.2336, +54%). `optimized > naive`: **TRUE**. **Target #2 now PASSES — genuine strict win, not a tie.**
+
+Why it now wins (honest mechanism): with a realistically-sized network most areas are adequately served, so the picks diverge — the competent planner ranks candidates by raw cell demand and spends on high-demand cells already well-served by a healthy neighbor, while the optimizer ranks by marginalServed/$ and avoids that redundancy. Naive (no spacing) goes net-negative because clustering new under-provisioned sites steals demand from healthy stations it can't fully re-serve — a real demonstration that spacing matters. starvedCount = 4 on the real surface (target #1 still PASS). test_phase7 §14 updated to validate on the real SAMPLE_POIS surface (was a uniform toy grid); full suite 11/11 green.
+
+**REVISED QA VERDICT: PASS** — all five validation targets hold.

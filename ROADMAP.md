@@ -15,8 +15,13 @@ None.
 - [ ] Phase 4 — work-map-and-aha-compare
 - [ ] Phase 5 — globe-toggle
 - [ ] Phase 6 — ai-summary-and-deploy
+- [x] Phase 7 — v2-capacity-aware-coverage (F-D3)
+- [x] Phase 8 — v2-served-swaps-optimizer-northstar (F-E5)
+- [x] Phase 9 — v2-fair-baseline (F-E6)
+- [x] Phase 10 — v2-realish-network-partner-snap (F-B4)
+- [x] Phase 11 — v2-transparency-drawer (F-T1)
 
-> Cross-ref: `dump.md` uses P0–P5; ROADMAP Phase N ≈ dump P(N−1), with dump P2 (optimizer + economics) = Phase 3 and dump P3 (2D UI) = Phase 4.
+> Cross-ref: `dump.md` uses P0–P5 (v1) and §2b "SpiroPulse v2" (F-D3, F-E5, F-E6, F-B4, F-T1). ROADMAP Phase N ≈ dump P(N−1) for v1, with dump P2 (optimizer + economics) = Phase 3 and dump P3 (2D UI) = Phase 4. ROADMAP Phases 7–11 = dump §2b v2 features, in dependency order (capacity model first, drawer last).
 
 ---
 
@@ -120,3 +125,68 @@ None.
 - [ ] App deployed at a public Vercel URL.
 - [ ] Attribution block shipped in UI: Map © OpenFreeMap, © OpenMapTiles; Data © OpenStreetMap contributors; Weather by Open-Meteo.
 **Ship with:** `/ship implement phase 6: ai-summary-and-deploy`
+
+---
+
+## v2 — capacity-aware allocation (dump.md §2b)
+
+> Shipped via `/ship` on branch `ship/20260626-140312-…-v2`. Five features in strict dependency order: capacity model first (optimizer/North Star/scenarios build on it), transparency drawer last (reads the final lever set). Honesty rule carried from v1: deterministic editable public-data assumptions only; no fabricated telemetry; starvation is always a function of editable levers; real-time/rebalancing/calibration stay v3, surfaced only as the drawer's "plug your swap logs here" hook.
+
+### Phase 7 — v2-capacity-aware-coverage (F-D3, FLAGSHIP)
+
+**Goal:** Coverage stops being binary "within R" and becomes capacity allocation — station capacity vs demand routed to it, with visibly flagged starved stations.
+**Scope:** `index.html` `coverageModel` (`stationCapacity`, `computeCapacity`), new lever `cyclesPerBatteryPerDay` (3.5, range 2–6), starved map flag; `test_phase7.js`.
+**Depends on:** Phase 6.
+**Acceptance criteria:**
+- [x] `capacity = batteries × cyclesPerBatteryPerDay`; sites missing `batteries` use the lever default (20).
+- [x] `cell_abs_demand = (cell.demand / Σ cell.demand) × cityDailySwaps`; assigned nearest-only to a station within R.
+- [x] Station `load = Σ assigned cell_abs_demand`; `utilization = load/capacity`; `load > capacity` ⇒ STARVED, visibly flagged on the map.
+- [x] Per-cell `served swaps = cell_abs_demand × min(1, capacity/load)`; `totalServed ≤ cityDailySwaps`.
+- [x] Pure functions, no DOM/fetch; deterministic over the levers; unit-tested incl. a starved case and the `sumDemand==0` / no-sites / undefined-batteries paths (no NaN).
+- [x] **Default Nairobi load (real SAMPLE_POIS surface) → ≥1 STARVED station** (validated: 4).
+
+### Phase 8 — v2-served-swaps-optimizer-northstar (F-E5)
+
+**Goal:** The optimizer and North Star score on served swaps, not painted radius.
+**Scope:** `index.html` `optimizer` (`servedSwaps`, `marginalServed`, `servedSwapsGained`; greedy scores `marginalServed/$`), `economics.northStarServed`, scorecard "Starved stations: N" row; `test_phase8.js`. Deliberate updates to binary-coverage assertions in `test_phase3/4`.
+**Depends on:** Phase 7.
+**Acceptance criteria:**
+- [x] Greedy selects on `marginalServed / siteCost`; captures both new-demand-served and decongestion.
+- [x] North Star = additional demand SERVED per $1k = `servedSwapsGained / (capitalDeployed/1000)`; portfolio-deduped, capacity-bounded, `≤ cityDailySwaps`.
+- [x] North Star ±20% band RECOMPUTES `northStarServed` at `cityDailySwaps×0.8/×1.2` (sub-linear; NOT ×result).
+- [x] v1 demand-weighted coverage metric retained as a secondary guardrail.
+- [x] Lever changes re-run on cached data, no refetch.
+
+### Phase 9 — v2-fair-baseline (F-E6)
+
+**Goal:** Kill the strawman — a third "competent human planner" scenario between naive and optimized.
+**Scope:** `index.html` `optimizer.scenarioCompare` returns `{optimized, obvious, competent}`; scenario toggle cycles Optimized → Competent → Naive; `test_phase9.js`.
+**Depends on:** Phase 8.
+**Acceptance criteria:**
+- [x] `competent` = demand-rank WITH spacing (same suppression as greedy); `obvious` = naive demand-rank, no spacing.
+- [x] UI shows the full spectrum naive → competent → optimized.
+- [x] **On the default Nairobi load, optimized beats BOTH naive AND competent on served-swaps/$1k** (validated: optimized 0.359 vs competent 0.234 vs naive −0.53).
+- [x] v1 coverage 1.15× margin (optimized vs naive) retained as secondary guardrail.
+
+### Phase 10 — v2-realish-network-partner-snap (F-B4)
+
+**Goal:** A realistic-looking existing network and buildable candidates, no new data source.
+**Scope:** `sample-stations.csv` (38 approximate Nairobi rows with battery counts), badge in `index.html`, `optimizer.generateCandidates` POI snapping; `test_phase10.js`.
+**Depends on:** Phase 9.
+**Acceptance criteria:**
+- [x] Default network is ~30–50 approximate, publicly-inspired Nairobi stations, permanently badged "approximate / illustrative — not official Spiro data"; CSV upload still overrides and flips the badge.
+- [x] Battery counts are realistic (sized to the demand surface; a few CBD hotspots over capacity → starved) — illustrative, not Spiro data.
+- [x] Candidates snap to the nearest already-fetched `amenity=fuel`/`shop=supermarket` POI inside the cell, centroid fallback; no new API call.
+- [x] v1 user-painted no-go zones still exclude.
+
+### Phase 11 — v2-transparency-drawer (F-T1)
+
+**Goal:** A non-technical leader self-serves the assumptions and the "what real data would replace this" story.
+**Scope:** `index.html` top-nav pill + right slide-over drawer + `renderAssumptionsDrawer()`; `test_phase11.js`. Static/derived only.
+**Depends on:** Phase 10 (reads the final lever set).
+**Acceptance criteria:**
+- [x] Top-nav pill opens a right-side slide-over; closes on X / Esc / click-outside; map state untouched.
+- [x] One row per assumption with four columns (assumption+live value / current proxy / why it works / real data needed) + a high/med/low impact tag; `cityDailySwaps` + `cyclesPerBatteryPerDay` = HIGHEST.
+- [x] Every value reads LIVE from `phase3State.levers` (drag a lever → drawer updates); a stale value is a fail.
+- [x] Bottom ranked "data we'd ask Spiro for" list (1 swap-event logs, 2 station configs/battery counts, 3 aggregate daily volume, 4 SoC/peak telemetry → v3) — the "plug your swap logs here" hook.
+- [x] Static/derived only: zero new model logic, zero network calls.
