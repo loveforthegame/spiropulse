@@ -18,6 +18,33 @@ Built entirely on open, keyless public data (OpenStreetMap, Open-Meteo, OpenFree
 
 ---
 
+## In plain words (start here)
+
+**What it is:** a single web page that helps you decide where to build the next battery-swap stations in a city, using only free public map data — no login, no API key, no database.
+
+**What it does, in 5 steps:**
+1. You pick a city (Nairobi by default) and set a budget.
+2. It pulls real places and roads from OpenStreetMap to estimate where demand is.
+3. It looks at the existing stations and finds where demand is under-served.
+4. It picks the best new sites for your budget and shows each one's payback and reason.
+5. It races its plan against simpler plans so you can see it win — same budget, more swaps served.
+
+### What's new in v2
+
+v1 asked *"is there a station nearby?"* v2 asks the real question: **"can that station actually charge enough batteries for the demand around it?"** Five additions:
+
+1. **Capacity-aware coverage** — every station has a daily limit (its batteries × charges-per-battery-per-day). If more demand is routed to it than it can serve, it's flagged **"starved" (red)**.
+2. **A better score** — the headline number is now *extra swaps actually **served** per $1,000*, not just map coverage. Coverage you can't charge for doesn't count.
+3. **A fair comparison** — the optimized plan is now raced against a *competent human planner*, not just a dumb one. You see the full spectrum: naive → competent → optimized.
+4. **A realistic demo network** — ~38 approximate Nairobi stations, sized to demand with a few overloaded hotspots. Permanently labelled *"approximate / illustrative — not official Spiro data."*
+5. **An "Assumptions & Data" panel** — one button opens a side panel listing every assumption, its live value, the public data standing in for the real thing, why that's reasonable, and exactly what Spiro data would replace it.
+
+### What's missing, and why
+
+Real-time stockout prediction, battery rebalancing, and calibrating against actual swap history are **deliberately not built**. They need Spiro's private swap-event logs, which we don't have. Faking them with public-data guesses would be dishonest, so instead the app shows a *"plug your swap logs here"* hook and a ranked list of the data we'd ask for. Everything you see runs on free public data and editable assumptions — it demonstrates the mechanism; plug in real logs and it becomes exact.
+
+---
+
 ## Doc map
 
 | Doc | What it covers |
