@@ -8,7 +8,7 @@
 const fs   = require('fs');
 const path = require('path');
 
-const SRC = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
+const SRC = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
 
 let passed = 0;
 let failed = 0;
@@ -297,7 +297,7 @@ console.log('\n-- no DOM/fetch in coverageModel --');
 // If starvedCount = 0, report it as a FAIL with actual station loads so the orchestrator can flag back.
 console.log('\n-- CRITICAL: default Nairobi load starvedCount >= 1 --');
 {
-  const csvText = fs.readFileSync(path.join(__dirname, 'sample-stations.csv'), 'utf8');
+  const csvText = fs.readFileSync(path.join(__dirname, '..', 'sample-stations.csv'), 'utf8');
   const { sites, errors } = coverageModel.parseCSV(csvText);
   assert(errors.length === 0, 'sample-stations.csv parses with no errors', errors);
   assert(sites.length >= 30, 'CSV yields >= 30 stations', sites.length);

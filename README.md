@@ -49,10 +49,10 @@ Real-time stockout prediction, battery rebalancing, and calibrating against actu
 
 | Doc | What it covers |
 |-----|----------------|
-| [dump.md](./dump.md) | The full build spec: principles, architecture, features, formulas + defaults, APIs, deploy, North Star |
-| [ROADMAP.md](./ROADMAP.md) | The 6 build phases with acceptance criteria; ship one at a time via `/ship` |
+| [docs/dump.md](./docs/dump.md) | The full build spec: principles, architecture, features, formulas + defaults, APIs, deploy, North Star |
+| [docs/ROADMAP.md](./docs/ROADMAP.md) | The 6 build phases with acceptance criteria; ship one at a time via `/ship` |
 | [CLAUDE.md](./CLAUDE.md) | Project hard rules the reviewer enforces |
-| [PM_translations_spiropulse.md](./PM_translations_spiropulse.md) | Plain-English explainer of the product, pipeline, and dependencies |
+| [docs/PM_translations_spiropulse.md](./docs/PM_translations_spiropulse.md) | Plain-English explainer of the product, pipeline, and dependencies |
 
 ## Status
 

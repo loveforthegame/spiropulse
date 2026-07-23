@@ -9,8 +9,8 @@
 const fs   = require('fs');
 const path = require('path');
 
-const SRC     = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
-const API_SRC = fs.readFileSync(path.join(__dirname, 'api', 'summary.js'), 'utf8');
+const SRC     = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+const API_SRC = fs.readFileSync(path.join(__dirname, '..', 'api', 'summary.js'), 'utf8');
 
 let passed = 0;
 let failed = 0;
@@ -253,7 +253,7 @@ console.log('\n-- .gitignore present and correct --');
 
 {
   let gitignore = '';
-  try { gitignore = fs.readFileSync(path.join(__dirname, '.gitignore'), 'utf8'); } catch (_) {}
+  try { gitignore = fs.readFileSync(path.join(__dirname, '..', '.gitignore'), 'utf8'); } catch (_) {}
   assert(gitignore.includes('.env'),        '.gitignore contains .env');
   assert(gitignore.includes('.env.local'),  '.gitignore contains .env.local');
   assert(gitignore.includes('.vercel'),     '.gitignore contains .vercel');
@@ -396,8 +396,8 @@ const _asyncTests = [];
 
   // Scenario A: non-POST → 405 (synchronous check — handler returns sync before async path)
   {
-    delete require.cache[require.resolve('./api/summary.js')];
-    let hA; try { hA = require('./api/summary.js'); } catch (_) {}
+    delete require.cache[require.resolve('../api/summary.js')];
+    let hA; try { hA = require('../api/summary.js'); } catch (_) {}
     if (hA) {
       const req = mockReq({}, 'GET');
       const res = mockRes();
@@ -416,8 +416,8 @@ const _asyncTests = [];
   {
     const saved = process.env.ANTHROPIC_API_KEY;
     delete process.env.ANTHROPIC_API_KEY;
-    delete require.cache[require.resolve('./api/summary.js')];
-    let hB; try { hB = require('./api/summary.js'); } catch (_) {}
+    delete require.cache[require.resolve('../api/summary.js')];
+    let hB; try { hB = require('../api/summary.js'); } catch (_) {}
     if (hB) {
       const req = mockReq({ city: 'Nairobi', coverageNow: 0.3, coverageAfter: 0.5,
                              stations: 3, capitalDeployed: 126000, northStar: 1.0,
@@ -440,8 +440,8 @@ const _asyncTests = [];
   {
     process.env.ANTHROPIC_API_KEY = 'test-key-c';
     global.fetch = () => Promise.reject(new Error('network error'));
-    delete require.cache[require.resolve('./api/summary.js')];
-    let hC; try { hC = require('./api/summary.js'); } catch (_) {}
+    delete require.cache[require.resolve('../api/summary.js')];
+    let hC; try { hC = require('../api/summary.js'); } catch (_) {}
     if (hC) {
       const req = mockReq({ city: 'Nairobi', coverageNow: 0.3, coverageAfter: 0.5,
                              stations: 3, capitalDeployed: 126000, northStar: 1.0,
@@ -461,8 +461,8 @@ const _asyncTests = [];
   {
     process.env.ANTHROPIC_API_KEY = 'test-key-d';
     global.fetch = () => Promise.resolve({ ok: false, status: 429, json: () => Promise.resolve({}) });
-    delete require.cache[require.resolve('./api/summary.js')];
-    let hD; try { hD = require('./api/summary.js'); } catch (_) {}
+    delete require.cache[require.resolve('../api/summary.js')];
+    let hD; try { hD = require('../api/summary.js'); } catch (_) {}
     if (hD) {
       const req = mockReq({ city: 'Nairobi', coverageNow: 0.3, coverageAfter: 0.5,
                              stations: 2, capitalDeployed: 84000, northStar: 0.9,
@@ -485,8 +485,8 @@ const _asyncTests = [];
       ok: true, status: 200,
       json: () => Promise.resolve({ content: [{ type: 'text', text: 'not json at all' }] }),
     });
-    delete require.cache[require.resolve('./api/summary.js')];
-    let hE; try { hE = require('./api/summary.js'); } catch (_) {}
+    delete require.cache[require.resolve('../api/summary.js')];
+    let hE; try { hE = require('../api/summary.js'); } catch (_) {}
     if (hE) {
       const req = mockReq({ city: 'Nairobi', coverageNow: 0.3, coverageAfter: 0.5,
                              stations: 2, capitalDeployed: 84000, northStar: 0.9,

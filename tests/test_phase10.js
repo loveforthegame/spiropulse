@@ -8,8 +8,8 @@
 const fs   = require('fs');
 const path = require('path');
 
-const SRC = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
-const CSV = fs.readFileSync(path.join(__dirname, 'sample-stations.csv'), 'utf8');
+const SRC = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+const CSV = fs.readFileSync(path.join(__dirname, '..', 'sample-stations.csv'), 'utf8');
 
 let passed = 0;
 let failed = 0;

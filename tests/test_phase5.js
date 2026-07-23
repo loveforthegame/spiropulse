@@ -9,7 +9,7 @@
 const fs   = require('fs');
 const path = require('path');
 
-const SRC = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
+const SRC = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
 
 let passed = 0;
 let failed = 0;
