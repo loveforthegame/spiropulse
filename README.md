@@ -56,7 +56,7 @@ Real-time stockout prediction, battery rebalancing, and calibrating against actu
 
 ## Demo
 
-DEMO_VIDEO_URL_PLACEHOLDER
+https://gist.github.com/user-attachments/assets/2520d62e-4763-4977-bdfd-44e26582ac6e
 
 ## Doc map
 
