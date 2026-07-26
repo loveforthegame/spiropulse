@@ -45,12 +45,23 @@ Real-time stockout prediction, battery rebalancing, and calibrating against actu
 
 ---
 
+## How it's built
+
+- **Stack:** a single `index.html` (no build step, no framework) using MapLibre GL JS for the map and native 2D↔3D globe projection, Turf.js for geo math, and globe.gl for the cinematic globe layer. Data comes straight from the browser — Overpass (OSM points of interest), Open-Meteo (weather), and Nominatim (geocoding) — all keyless, all direct calls, no backend to run for the core product.
+- **Why keyless-by-default:** the only thing that ever needs a secret is the optional AI summary, so that's the only thing that gets a server. A tiny Vercel function holds the Anthropic key server-side and the browser never sees it; every other data source is public and called directly, which means the whole demo runs from a static host with zero infrastructure.
+- **Why no build step:** the app is meant to be forked, opened, and understood by someone in one sitting — one file, CDN dependencies, no `npm install`, no config. That's a tradeoff (no module system, no bundling, no TypeScript) made deliberately for portfolio legibility over production scalability.
+- **Modeling approach:** demand, coverage, and site selection are computed as pure functions over cached data — nothing touches the DOM or the network — so the whole model layer is unit-testable in Node without a browser, and lever changes (budget, assumptions) re-run instantly on already-fetched data instead of re-fetching.
+- **Resilience pattern:** every external call (POIs, weather, geocoding) has a bundled sample-data fallback, so a slow or rate-limited public API degrades gracefully to labeled sample data instead of leaving the screen blank — important for a live demo in front of a room.
+- **Honesty as a design constraint:** economics are always shown as ranges over editable assumptions, never single fabricated numbers, and anything that would require Spiro's private operational data (real swap logs, live stockouts) is explicitly left as an integration hook rather than faked.
+
+## Demo
+
+DEMO_VIDEO_URL_PLACEHOLDER
+
 ## Doc map
 
 | Doc | What it covers |
 |-----|----------------|
-| [docs/dump.md](./docs/dump.md) | The full build spec: principles, architecture, features, formulas + defaults, APIs, deploy, North Star |
-| [docs/ROADMAP.md](./docs/ROADMAP.md) | The 6 build phases with acceptance criteria; ship one at a time via `/ship` |
 | [CLAUDE.md](./CLAUDE.md) | Project hard rules the reviewer enforces |
 | [docs/PM_translations_spiropulse.md](./docs/PM_translations_spiropulse.md) | Plain-English explainer of the product, pipeline, and dependencies |
 
